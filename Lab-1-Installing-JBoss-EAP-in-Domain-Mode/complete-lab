@@ -1,0 +1,162 @@
+Lab 1: Installing JBoss EAP in Domain Mode
+Objectives
+By the end of this lab, students will be able to:
+
+• Install JBoss EAP (Enterprise Application Platform) on a Linux system • Configure and start JBoss EAP in domain mode • Understand the difference between standalone and domain mode deployments • Verify successful domain mode installation and configuration • Navigate the JBoss EAP domain management interface • Identify key domain mode components including domain controller and host controller
+
+Prerequisites
+Before starting this lab, students should have:
+
+• Basic understanding of Linux command line operations • Familiarity with Java application servers concepts • Knowledge of basic networking concepts (ports, IP addresses) • Understanding of enterprise application deployment principles • Access to a terminal or command prompt
+
+Note: Al Nafi provides ready-to-use Linux-based cloud machines for this lab. Simply click Start Lab to begin - no need to build your own virtual machine.
+
+Lab Environment Setup
+Your cloud machine comes pre-configured with: • Red Hat Enterprise Linux 8 or CentOS 8 • Java Development Kit (JDK) 11 • Required system dependencies • Network access for downloading JBoss EAP
+
+Task 1: Install JBoss EAP
+Subtask 1.1: Download JBoss EAP
+Navigate to your home directory:
+cd ~
+Create a directory for JBoss EAP:
+mkdir -p /opt/jboss
+cd /opt/jboss
+Download JBoss EAP 7.4 (using wget):
+sudo wget https://developers.redhat.com/download-manager/file/jboss-eap-7.4.0.zip
+Note: If the direct download doesn't work, you can use the Red Hat Developer account to download JBoss EAP manually and transfer it to your system.
+
+Subtask 1.2: Extract and Install JBoss EAP
+Extract the downloaded archive:
+sudo unzip jboss-eap-7.4.0.zip
+Rename the extracted directory for easier access:
+sudo mv jboss-eap-7.4 jboss-eap
+Set proper ownership and permissions:
+sudo chown -R $USER:$USER /opt/jboss/jboss-eap
+sudo chmod -R 755 /opt/jboss/jboss-eap
+Verify the installation directory structure:
+ls -la /opt/jboss/jboss-eap/
+You should see directories like: bin, domain, modules, standalone, welcome-content
+
+Subtask 1.3: Set Environment Variables
+Create environment variables for JBoss EAP:
+echo 'export JBOSS_HOME=/opt/jboss/jboss-eap' >> ~/.bashrc
+echo 'export PATH=$PATH:$JBOSS_HOME/bin' >> ~/.bashrc
+Reload the environment variables:
+source ~/.bashrc
+Verify environment variables:
+echo $JBOSS_HOME
+Task 2: Start JBoss EAP in Domain Mode
+Subtask 2.1: Understanding Domain Mode
+Domain Mode allows you to manage multiple JBoss EAP instances from a single control point. Key components include:
+
+• Domain Controller: Central management point for the domain • Host Controller: Manages JBoss EAP instances on a specific host • Server Groups: Logical groupings of servers with similar configurations
+
+Subtask 2.2: Configure Domain Mode
+Navigate to the JBoss EAP bin directory:
+cd $JBOSS_HOME/bin
+Create a management user for domain administration:
+./add-user.sh
+Follow the prompts:
+
+Select a for Management User
+Enter username: admin
+Enter password: admin123
+Confirm password: admin123
+Press Enter for default groups
+Answer yes to enable the user for AS process connections
+Subtask 2.3: Start Domain Mode
+Start JBoss EAP in domain mode:
+./domain.sh
+For Windows users (if applicable):
+
+domain.bat
+Monitor the startup process. You should see output similar to:
+[Host Controller] INFO  [org.jboss.as.host.controller] WFLYHC0019: Starting process 'server-one'
+[Host Controller] INFO  [org.jboss.as.host.controller] WFLYHC0019: Starting process 'server-two'
+[Server:server-one] INFO  [org.jboss.as] WFLYSRV0025: JBoss EAP 7.4.0.GA started
+[Server:server-two] INFO  [org.jboss.as] WFLYSRV0025: JBoss EAP 7.4.0.GA started
+Keep the terminal open - this is running the domain controller and host controller processes.
+Task 3: Verify Domain Mode Installation
+Subtask 3.1: Check Process Status
+Open a new terminal window and verify JBoss processes are running:
+ps aux | grep java
+You should see multiple Java processes representing:
+
+Domain Controller process
+Host Controller process
+Server instances (server-one, server-two)
+Subtask 3.2: Verify Network Ports
+Check that domain mode ports are listening:
+netstat -tlnp | grep java
+Key ports to verify:
+
+9990: Management HTTP port
+9999: Management native port
+8080: HTTP port for server-one
+8230: HTTP port for server-two
+Subtask 3.3: Access Management Console
+Open a web browser and navigate to:
+http://localhost:9990
+Log in using the credentials created earlier:
+Username: admin
+Password: admin123
+Verify you can see the Domain Management interface with:
+Server groups (main-server-group, other-server-group)
+Host information (master)
+Server instances (server-one, server-two)
+Subtask 3.4: Test Server Instances
+Test server-one by accessing:
+http://localhost:8080
+Test server-two by accessing:
+http://localhost:8230
+Both should display the JBoss EAP welcome page.
+
+Subtask 3.5: Command Line Interface Verification
+Open another terminal and connect to the domain using CLI**:
+cd $JBOSS_HOME/bin
+./jboss-cli.sh --connect
+Execute domain management commands:
+/host=master:read-attribute(name=name)
+/server-group=main-server-group:read-resource
+:read-children-names(child-type=server-group)
+Exit the CLI:
+quit
+Troubleshooting Common Issues
+Issue 1: Port Already in Use
+If you encounter port binding errors:
+
+Check for existing JBoss processes:
+pkill -f jboss
+Verify ports are free:
+netstat -tlnp | grep -E '(8080|9990|9999)'
+Issue 2: Permission Denied
+If you get permission errors:
+
+Ensure proper ownership:
+sudo chown -R $USER:$USER $JBOSS_HOME
+Check execute permissions:
+chmod +x $JBOSS_HOME/bin/*.sh
+Issue 3: Java Not Found
+If Java is not found:
+
+Verify Java installation:
+java -version
+Set JAVA_HOME if needed:
+export JAVA_HOME=/usr/lib/jvm/java-11-openjdk
+Stopping JBoss EAP Domain Mode
+When you're finished with the lab:
+
+Stop domain mode gracefully by pressing Ctrl+C in the terminal where domain.sh is running
+
+Alternatively, use the management CLI:
+
+./jboss-cli.sh --connect --command=":shutdown"
+Conclusion
+In this lab, you have successfully:
+
+• Installed JBoss EAP on a Linux system with proper directory structure and permissions • Configured domain mode with management users and appropriate settings
+• Started JBoss EAP in domain mode using the domain.sh script • Verified the installation through multiple methods including web console, CLI, and process monitoring • Understood key domain mode concepts including domain controller, host controller, and server groups
+
+Why This Matters: Domain mode is essential for enterprise environments where you need to manage multiple application server instances centrally. This configuration provides scalability, centralized management, and simplified deployment processes that are crucial for production enterprise applications. Understanding domain mode prepares you for real-world JBoss EAP administration scenarios and is a fundamental skill for the Red Hat JBoss Application Administration certification.
+
+The skills learned in this lab form the foundation for advanced JBoss EAP administration tasks including clustering, load balancing, and enterprise application deployment strategies.
