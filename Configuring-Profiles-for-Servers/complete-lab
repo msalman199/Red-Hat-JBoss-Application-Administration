@@ -1,0 +1,378 @@
+Lab 6: Configuring Profiles for Servers
+Objectives
+By the end of this lab, students will be able to:
+
+â¢ Understand the concept of profiles in JBoss EAP domain mode â¢ Create and modify profiles in the domain.xml configuration file â¢ Assign profiles to server groups effectively â¢ Verify that profile settings are correctly applied to managed servers â¢ Troubleshoot common profile configuration issues
+
+Prerequisites
+Before starting this lab, students should have:
+
+â¢ Basic understanding of JBoss EAP architecture and domain mode concepts â¢ Familiarity with XML file structure and editing â¢ Knowledge of Linux command-line operations â¢ Understanding of server groups and managed servers in JBoss EAP â¢ Python 3 installed (verify with python3 --version) - no additional packages are required since this lab uses only the Python standard library (xml.etree.ElementTree)
+
+Lab Environment
+Ready-to-Use Cloud Machines: Al Nafi provides pre-configured Linux-based cloud machines with JBoss EAP already installed. Simply click Start Lab to access your environment - no need to build your own VM or install software.
+
+Your lab environment includes: â¢ CentOS/RHEL 8 Linux system â¢ JBoss EAP 7.4 installed and configured â¢ Domain controller and host controller setup â¢ Text editors (vi/vim, nano) available â¢ All necessary permissions configured
+
+This lab is performed entirely inside your isolated, self-owned lab environment. All configuration changes are made to a local domain.xml copy and are reverted at the end so the environment is left clean for the next student.
+
+Task 1: Understanding and Examining Existing Profiles
+Subtask 1.1: Access the Lab Environment
+Click Start Lab to access your cloud machine
+Open a terminal session
+Switch to the JBoss EAP user account:
+sudo su - jboss
+Navigate to the JBoss EAP domain configuration directory:
+cd /opt/jboss-eap-7.4/domain/configuration
+Subtask 1.2: Examine the Current Domain Configuration
+View the current domain.xml file structure:
+ls -la domain.xml*
+Create a backup of the original domain.xml file. Keep this backup name noted, since you will restore from it at the end of the lab:
+cp domain.xml domain.xml.backup.$(date +%Y%m%d_%H%M%S)
+ls -la domain.xml.backup.*
+Examine the existing profiles in the domain.xml file:
+grep -A 5 -B 2 '<profile name=' domain.xml
+View the complete profiles section:
+sed -n '/<profiles>/,/<\/profiles>/p' domain.xml | head -60
+Subtask 1.3: Understand Default Profile Structure
+Examine the default profile in detail:
+xmllint --format domain.xml | sed -n '/<profile name="default">/,/<\/profile>/p' | head -50
+Identify the subsystem namespaces used in the default profile:
+xmllint --format domain.xml | sed -n '/<profile name="default">/,/<\/profile>/p' | grep '<subsystem xmlns='
+Confirm the domain namespace version used by this domain.xml, since you will need it in later Python scripts:
+head -5 domain.xml | grep -o 'urn:jboss:domain:[0-9.]*'
+Deliverable: A terminal transcript showing the list of profile names (for example default, ha, full, full-ha) and the domain namespace version string (for example urn:jboss:domain:20.0). Record this namespace value; it is used in every Python script in this lab.
+
+Expected result: You can identify at least four default profiles and you know the exact domain namespace URI for your installed version.
+
+Task 2: Create and Modify a Custom Profile
+Subtask 2.1: Create a Custom Web Profile Fragment
+Make sure you are still in the configuration directory:
+cd /opt/jboss-eap-7.4/domain/configuration
+pwd
+Create a minimal custom profile fragment. This profile is deliberately small so it is easy to verify, and only includes subsystems needed for a simple web application:
+cat > add_custom_profile.xml << 'EOF'
+<profile name="custom-web">
+    <subsystem xmlns="urn:jboss:domain:logging:8.0">
+        <console-handler name="CONSOLE">
+            <level name="INFO"/>
+            <formatter>
+                <named-formatter name="COLOR-PATTERN"/>
+            </formatter>
+        </console-handler>
+        <root-logger>
+            <level name="INFO"/>
+            <handlers>
+                <handler name="CONSOLE"/>
+            </handlers>
+        </root-logger>
+        <formatter name="COLOR-PATTERN">
+            <pattern-formatter pattern="%K{level}%d{HH:mm:ss,SSS} %-5p [%c] (%t) %s%e%n"/>
+        </formatter>
+    </subsystem>
+    <subsystem xmlns="urn:jboss:domain:datasources:6.0">
+        <datasources>
+            <datasource jndi-name="java:jboss/datasources/ExampleDS" pool-name="ExampleDS" enabled="true" use-java-context="true">
+                <connection-url>jdbc:h2:mem:test;DB_CLOSE_DELAY=-1;DB_CLOSE_ON_EXIT=FALSE</connection-url>
+                <driver>h2</driver>
+                <security>
+                    <user-name>sa</user-name>
+                    <password>sa</password>
+                </security>
+            </datasource>
+            <drivers>
+                <driver name="h2" module="com.h2database.h2">
+                    <xa-datasource-class>org.h2.jdbcx.JdbcDataSource</xa-datasource-class>
+                </driver>
+            </drivers>
+        </datasources>
+    </subsystem>
+    <subsystem xmlns="urn:jboss:domain:undertow:12.0" default-server="default-server" default-virtual-host="default-host" default-servlet-container="default">
+        <buffer-cache name="default"/>
+        <server name="default-server">
+            <http-listener name="default" socket-binding="http"/>
+            <host name="default-host" alias="localhost">
+                <location name="/" handler="welcome-content"/>
+            </host>
+        </server>
+        <servlet-container name="default">
+            <jsp-config/>
+        </servlet-container>
+        <handlers>
+            <file name="welcome-content" path="${jboss.home.dir}/welcome-content"/>
+        </handlers>
+    </subsystem>
+</profile>
+EOF
+Validate the fragment is well-formed XML before inserting it:
+xmllint --noout add_custom_profile.xml && echo "Fragment is well-formed"
+Subtask 2.2: Insert the Custom Profile with a Python Script
+Create the insertion script. Replace the namespace placeholder with the value you recorded in Task 1 if it differs from urn:jboss:domain:20.0:
+cat > insert_profile.py << 'EOF'
+#!/usr/bin/env python3
+"""Insert the custom-web profile fragment into domain.xml."""
+import xml.etree.ElementTree as ET
+import sys
+
+DOMAIN_NS = "urn:jboss:domain:20.0"
+DOMAIN_FILE = "domain.xml"
+FRAGMENT_FILE = "add_custom_profile.xml"
+
+
+def insert_custom_profile():
+    ET.register_namespace('', DOMAIN_NS)
+    tree = ET.parse(DOMAIN_FILE)
+    root = tree.getroot()
+
+    profiles = root.find('{%s}profiles' % DOMAIN_NS)
+    if profiles is None:
+        print("ERROR: <profiles> element not found in domain.xml")
+        return False
+
+    with open(FRAGMENT_FILE, 'r') as f:
+        fragment_xml = f.read()
+
+    custom_profile = ET.fromstring(fragment_xml)
+
+    existing = profiles.find('{%s}profile[@name="custom-web"]' % DOMAIN_NS)
+    if existing is not None:
+        print("custom-web profile already exists, replacing it")
+        profiles.remove(existing)
+
+    profiles.append(custom_profile)
+    tree.write(DOMAIN_FILE, encoding='utf-8', xml_declaration=True)
+    print("custom-web profile inserted successfully")
+    return True
+
+
+if __name__ == "__main__":
+    success = insert_custom_profile()
+    sys.exit(0 if success else 1)
+EOF
+Run the script:
+python3 insert_profile.py
+Verify the custom profile was added:
+grep -c 'profile name="custom-web"' domain.xml
+xmllint --noout domain.xml && echo "domain.xml is still valid XML"
+Deliverable: Output showing 1 from the grep -c command and confirmation that domain.xml remains valid XML after the insertion.
+
+Expected result: A single custom-web profile block is present in domain.xml, and xmllint --noout produces no errors.
+
+Subtask 2.3: Modify the Custom Profile's Logging Level
+Create a script that changes the root logger level inside custom-web from INFO to DEBUG and adds an application-specific logger:
+cat > modify_profile_logging.py << 'EOF'
+#!/usr/bin/env python3
+"""Modify the logging configuration inside the custom-web profile."""
+import xml.etree.ElementTree as ET
+import sys
+
+DOMAIN_NS = "urn:jboss:domain:20.0"
+LOGGING_NS = "urn:jboss:domain:logging:8.0"
+DOMAIN_FILE = "domain.xml"
+
+
+def modify_profile_logging():
+    ET.register_namespace('', DOMAIN_NS)
+    tree = ET.parse(DOMAIN_FILE)
+    root = tree.getroot()
+
+    profiles = root.find('{%s}profiles' % DOMAIN_NS)
+    if profiles is None:
+        print("ERROR: <profiles> element not found")
+        return False
+
+    custom_profile = profiles.find('{%s}profile[@name="custom-web"]' % DOMAIN_NS)
+    if custom_profile is None:
+        print("ERROR: custom-web profile not found")
+        return False
+
+    logging_subsystem = custom_profile.find('{%s}subsystem' % LOGGING_NS)
+    if logging_subsystem is None:
+        print("ERROR: logging subsystem not found in custom-web profile")
+        return False
+
+    root_logger = logging_subsystem.find('{%s}root-logger' % LOGGING_NS)
+    if root_logger is None:
+        print("ERROR: root-logger not found")
+        return False
+
+    level_elem = root_logger.find('{%s}level' % LOGGING_NS)
+    if level_elem is None:
+        print("ERROR: level element not found on root-logger")
+        return False
+
+    level_elem.set('name', 'DEBUG')
+    print("Root logger level changed to DEBUG")
+
+    existing_logger = logging_subsystem.find(
+        '{%s}logger[@category="com.example.webapp"]' % LOGGING_NS
+    )
+    if existing_logger is None:
+        new_logger = ET.SubElement(logging_subsystem, '{%s}logger' % LOGGING_NS)
+        new_logger.set('category', 'com.example.webapp')
+        new_level = ET.SubElement(new_logger, '{%s}level' % LOGGING_NS)
+        new_level.set('name', 'TRACE')
+        print("Added logger for com.example.webapp at TRACE level")
+    else:
+        print("Logger for com.example.webapp already present, skipping")
+
+    tree.write(DOMAIN_FILE, encoding='utf-8', xml_declaration=True)
+    print("Logging modification completed successfully")
+    return True
+
+
+if __name__ == "__main__":
+    success = modify_profile_logging()
+    sys.exit(0 if success else 1)
+EOF
+Run the modification script:
+python3 modify_profile_logging.py
+Verify the changes were applied:
+xmllint --format domain.xml | sed -n '/<profile name="custom-web">/,/<\/profile>/p' | grep -A 2 'root-logger\|com.example.webapp'
+Deliverable: Output showing <level name="DEBUG"/> under root-logger and a <logger category="com.example.webapp"> block with <level name="TRACE"/>.
+
+Expected result: The custom-web profile now logs at DEBUG by default and at TRACE for the com.example.webapp category, confirming that targeted programmatic edits to domain.xml are possible without hand-editing the whole file.
+
+Task 3: Assign the Custom Profile to a Server Group
+Subtask 3.1: Examine Current Server Groups
+View the current server groups configuration:
+grep -A 6 '<server-group' domain.xml
+List each server group name together with the profile it currently references:
+xmllint --format domain.xml | sed -n '/<server-groups>/,/<\/server-groups>/p' | grep -E 'server-group name=|profile='
+Deliverable: A list of existing server group names (for example main-server-group, other-server-group) and the profile each one currently uses.
+
+Subtask 3.2: Create a New Server Group That Uses the Custom Profile
+Create the Python script that adds a new server group named custom-web-group bound to the custom-web profile and to the standard full-sockets socket binding group:
+cat > add_server_groups.py << 'EOF'
+#!/usr/bin/env python3
+"""Add a new server group that uses the custom-web profile."""
+import xml.etree.ElementTree as ET
+import sys
+
+DOMAIN_NS = "urn:jboss:domain:20.0"
+DOMAIN_FILE = "domain.xml"
+GROUP_NAME = "custom-web-group"
+PROFILE_NAME = "custom-web"
+SOCKET_BINDING_GROUP = "full-sockets"
+
+
+def add_server_groups():
+    ET.register_namespace('', DOMAIN_NS)
+    tree = ET.parse(DOMAIN_FILE)
+    root = tree.getroot()
+
+    server_groups = root.find('{%s}server-groups' % DOMAIN_NS)
+    if server_groups is None:
+        print("ERROR: <server-groups> element not found in domain.xml")
+        return False
+
+    profiles = root.find('{%s}profiles' % DOMAIN_NS)
+    profile_exists = profiles.find(
+        '{%s}profile[@name="%s"]' % (DOMAIN_NS, PROFILE_NAME)
+    )
+    if profile_exists is None:
+        print("ERROR: profile '%s' does not exist, run insert_profile.py first" % PROFILE_NAME)
+        return False
+
+    existing_group = server_groups.find(
+        '{%s}server-group[@name="%s"]' % (DOMAIN_NS, GROUP_NAME)
+    )
+    if existing_group is not None:
+        print("Server group '%s' already exists, removing old version" % GROUP_NAME)
+        server_groups.remove(existing_group)
+
+    new_group = ET.SubElement(server_groups, '{%s}server-group' % DOMAIN_NS)
+    new_group.set('name', GROUP_NAME)
+    new_group.set('profile', PROFILE_NAME)
+
+    jvm = ET.SubElement(new_group, '{%s}jvm' % DOMAIN_NS)
+    jvm.set('name', 'default')
+    heap = ET.SubElement(jvm, '{%s}heap' % DOMAIN_NS)
+    heap.set('size', '64m')
+    heap.set('max-size', '256m')
+
+    socket_binding_group = ET.SubElement(new_group, '{%s}socket-binding-group' % DOMAIN_NS)
+    socket_binding_group.set('ref', SOCKET_BINDING_GROUP)
+
+    tree.write(DOMAIN_FILE, encoding='utf-8', xml_declaration=True)
+    print("Server group '%s' created and bound to profile '%s'" % (GROUP_NAME, PROFILE_NAME))
+    return True
+
+
+if __name__ == "__main__":
+    success = add_server_groups()
+    sys.exit(0 if success else 1)
+EOF
+Before running the script, confirm the full-sockets socket-binding-group name actually exists in your domain.xml (adjust the SOCKET_BINDING_GROUP value in the script above if your environment uses a different name, such as standard-sockets):
+grep 'socket-binding-group name=' domain.xml
+Run the script:
+python3 add_server_groups.py
+Verify the new server group was created correctly:
+xmllint --format domain.xml | sed -n '/<server-group name="custom-web-group">/,/<\/server-group>/p'
+Validate the entire file is still well-formed XML:
+xmllint --noout domain.xml && echo "domain.xml is valid after server group addition"
+Deliverable: Output of the xmllint --format command showing a custom-web-group server group with profile="custom-web", a jvm element with heap settings, and a socket-binding-group reference.
+
+Expected result: custom-web-group exists exactly once, references the custom-web profile, and the file remains valid XML.
+
+Task 4: Verify Profile Application
+Subtask 4.1: Validate Configuration Before Starting the Domain
+Confirm there are no duplicate profile or server-group names, which would cause the domain controller to fail on startup:
+xmllint --format domain.xml | grep 'profile name=' | sort | uniq -c
+xmllint --format domain.xml | grep 'server-group name=' | sort | uniq -c
+Each name should show a count of 1. A count greater than 1 means a script was run twice without the intended replacement logic taking effect, and you should re-inspect the file.
+
+Subtask 4.2: Start the Domain Controller and Confirm the Profile Loads
+Start the domain controller in the background and capture its log output:
+cd /opt/jboss-eap-7.4/bin
+nohup ./domain.sh > /tmp/domain-start.log 2>&1 &
+sleep 30
+Check the log for startup errors related to your changes:
+grep -i 'error\|exception' /tmp/domain-start.log | head -20
+Use the management CLI to confirm the custom-web profile and custom-web-group server group are visible to the running domain controller:
+./jboss-cli.sh --connect --command="/profile=custom-web:read-resource"
+./jboss-cli.sh --connect --command="/server-group=custom-web-group:read-resource"
+Shut down the domain controller cleanly:
+./jboss-cli.sh --connect --command=":shutdown"
+Deliverable: CLI output showing the custom-web profile resource (listing subsystem names such as logging, datasources, undertow) and the custom-web-group server-group resource (showing "profile" => "custom-web").
+
+Expected result: The domain controller starts without errors referencing custom-web or custom-web-group, and both resources are readable through the management CLI, confirming the profile was applied correctly.
+
+Task 5: Troubleshoot Configuration Issues
+Intentionally check for a common mistake: a profile name mismatch between a server group and the profiles section. Search for any server-group profile attribute that has no matching profile definition:
+xmllint --format domain.xml | grep 'profile=' | grep -oP 'profile="\K[^"]+' | sort -u > /tmp/referenced_profiles.txt
+xmllint --format domain.xml | grep 'profile name=' | grep -oP 'name="\K[^"]+' | sort -u > /tmp/defined_profiles.txt
+comm -23 /tmp/referenced_profiles.txt /tmp/defined_profiles.txt
+If this command prints any profile name, that name is referenced by a server group but not defined anywhere, which will prevent the domain controller from starting.
+
+Check for undeclared subsystem namespace versions, another common cause of startup failure, by confirming every subsystem XML namespace used in custom-web matches a namespace understood by your JBoss EAP 7.4 installation:
+xmllint --format domain.xml | sed -n '/<profile name="custom-web">/,/<\/profile>/p' | grep -oP 'xmlns="\K[^"]+'
+Compare this list against the namespaces used in the default profile from Task 1; any namespace in custom-web that does not also appear somewhere in the shipped default or full profiles is a strong candidate for a typo or unsupported version.
+
+Deliverable: Confirmation (empty output from the comm command) that every referenced profile is defined, and a side-by-side namespace comparison showing all custom-web namespaces are valid for JBoss EAP 7.4.
+
+Expected result: No orphaned profile references and no unrecognized subsystem namespaces, meaning the configuration is internally consistent.
+
+Task 6: Clean Up the Lab Environment
+Restore the original domain.xml from the backup you created in Task 1 so the environment is left clean:
+cd /opt/jboss-eap-7.4/domain/configuration
+ls domain.xml.backup.*
+cp domain.xml.backup.<TIMESTAMP> domain.xml
+Replace <TIMESTAMP> with the actual suffix from your backup filename.
+
+Confirm the restore succeeded:
+grep 'profile name=' domain.xml
+Remove the working files created during the lab:
+rm -f add_custom_profile.xml insert_profile.py modify_profile_logging.py add_server_groups.py
+Deliverable: grep 'profile name=' output showing only the original default profiles (no custom-web entry), confirming the restore.
+
+Expected Outcomes
+â¢ A working understanding of the domain.xml profile and server-group structure in JBoss EAP 7.4 â¢ A repeatable, scripted method (using Python's xml.etree.ElementTree) for adding and modifying profiles without manual XML editing â¢ Verified evidence, via the management CLI, that a custom profile and server group were correctly recognized by a running domain controller
+
+Troubleshooting
+Issue 1: The Python script reports "Profiles element not found" or "server-groups element not found." Diagnostic hint: This almost always means the DOMAIN_NS value in the script does not match the actual namespace declared at the top of domain.xml. Re-run the head -5 domain.xml | grep -o 'urn:jboss:domain:[0-9.]*' command from Task 1 and confirm the script's namespace constant matches exactly.
+
+Issue 2: The domain controller fails to start after your changes, with an error referencing an unknown element or attribute. Diagnostic hint: Run xmllint --noout domain.xml first to rule out malformed XML. If the file is well-formed but the domain controller still fails, check /tmp/domain-start.log for the specific subsystem namespace mentioned in the error and compare it against the namespaces already present in the working default profile, since a mismatched subsystem schema version is the most common cause.
+
+Conclusion
+In this lab, you examined the structure of profiles and server groups inside a JBoss EAP 7.4 domain.xml file, then used targeted Python scripts built on xml.etree.ElementTree to safely add a custom profile, modify its logging configuration, and bind it to a newly created server group. You validated each change with xmllint and confirmed the final result using the JBoss EAP management CLI against a running domain controller, then restored the environment to its original state. Through this process you practiced a scripted, repeatable approach to domain configuration management, and you learned to diagnose two of the most common failures in this workflow: namespace mismatches between scripts and configuration files, and orphaned profile references between server groups and profile definitions. These skills translate directly to safely automating configuration changes in production JBoss EAP domains without risking manual editing errors.
