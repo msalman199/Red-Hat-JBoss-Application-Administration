@@ -1,0 +1,390 @@
+Lab 8: Configuring User Roles and Permissions
+Objectives
+By the end of this lab, students will be able to:
+
+• Configure user roles and permissions in JBoss EAP/WildFly application server • Edit the domain.xml configuration file to define security realms and roles • Create and manage users through the management interface • Implement role-based access control (RBAC) for administrative functions • Test and validate user role assignments and permissions • Understand the security architecture of JBoss EAP/WildFly • Apply security best practices for enterprise application server management
+
+Prerequisites
+Before starting this lab, students should have:
+
+• Basic understanding of Linux command line operations • Familiarity with XML file structure and editing • Knowledge of JBoss EAP/WildFly application server basics • Understanding of user authentication and authorization concepts • Experience with text editors like vi/vim or nano • Basic networking concepts (ports, protocols)
+
+Lab Environment
+Ready-to-Use Cloud Machines: Al Nafi provides pre-configured Linux-based cloud machines with JBoss EAP/WildFly already installed. Simply click Start Lab to begin - no need to build your own virtual machine or install software.
+
+What's Pre-installed: • CentOS/RHEL 8 Linux operating system • JBoss EAP 7.4 or WildFly 26+ application server • Java OpenJDK 11 • Text editors (vi, nano) • Network utilities
+
+Task 1: Edit domain/configuration/domain.xml to Configure Roles and Permissions
+Subtask 1.1: Navigate to the JBoss Configuration Directory
+First, let's locate and examine the domain configuration structure.
+
+# Navigate to the JBoss installation directory
+cd /opt/jboss-eap-7.4
+
+# List the domain structure
+ls -la domain/
+
+# Navigate to the configuration directory
+cd domain/configuration
+
+# List configuration files
+ls -la *.xml
+Subtask 1.2: Backup the Original Configuration
+Always create a backup before making changes to critical configuration files.
+
+# Create a backup of the original domain.xml
+cp domain.xml domain.xml.backup.$(date +%Y%m%d_%H%M%S)
+
+# Verify the backup was created
+ls -la domain.xml*
+Subtask 1.3: Examine the Current Security Configuration
+Let's examine the existing security configuration in the domain.xml file.
+
+# View the security realms section
+grep -A 20 -B 5 "security-realms" domain.xml
+
+# Look for existing role mappings
+grep -A 10 -B 5 "role-mapping" domain.xml
+Subtask 1.4: Configure Security Realms
+Edit the domain.xml file to add custom security realms and role configurations.
+
+# Open domain.xml with your preferred editor
+vi domain.xml
+Locate the <security-realms> section and add the following configuration:
+
+<security-realms>
+    <security-realm name="ManagementRealm">
+        <authentication>
+            <local default-user="$local" skip-group-loading="true"/>
+            <properties path="mgmt-users.properties" relative-to="jboss.domain.config.dir"/>
+        </authentication>
+        <authorization map-groups-to-roles="false">
+            <properties path="mgmt-groups.properties" relative-to="jboss.domain.config.dir"/>
+        </authorization>
+    </security-realm>
+    
+    <security-realm name="ApplicationRealm">
+        <authentication>
+            <local default-user="$local" allowed-users="*" skip-group-loading="true"/>
+            <properties path="application-users.properties" relative-to="jboss.domain.config.dir"/>
+        </authentication>
+        <authorization>
+            <properties path="application-roles.properties" relative-to="jboss.domain.config.dir"/>
+        </authorization>
+    </security-realm>
+</security-realms>
+Subtask 1.5: Configure Role-Based Access Control (RBAC)
+Add RBAC configuration to the management interfaces section:
+
+<management-interfaces>
+    <native-interface security-realm="ManagementRealm">
+        <socket-binding native="management-native"/>
+    </native-interface>
+    <http-interface security-realm="ManagementRealm" http-upgrade-enabled="true">
+        <socket-binding http="management-http"/>
+    </http-interface>
+</management-interfaces>
+
+<access-control provider="rbac">
+    <role-mapping>
+        <role name="SuperUser">
+            <include>
+                <user name="admin"/>
+            </include>
+        </role>
+        <role name="Administrator">
+            <include>
+                <user name="sysadmin"/>
+            </include>
+        </role>
+        <role name="Operator">
+            <include>
+                <user name="operator"/>
+            </include>
+        </role>
+        <role name="Monitor">
+            <include>
+                <user name="monitor"/>
+            </include>
+        </role>
+    </role-mapping>
+</access-control>
+Subtask 1.6: Save and Validate Configuration
+# Save the file and exit the editor
+# In vi: :wq
+
+# Validate the XML syntax
+xmllint --noout domain.xml
+
+# If validation passes, you'll see no output
+# If there are errors, fix them before proceeding
+Task 2: Define Users and Roles in the Management Interface
+Subtask 2.1: Start the Domain Controller
+# Navigate to the JBoss bin directory
+cd /opt/jboss-eap-7.4/bin
+
+# Start the domain controller
+./domain.sh &
+
+# Wait for startup (check logs)
+tail -f ../domain/log/host-controller.log
+Wait for the message indicating successful startup, then press Ctrl+C to stop following the log.
+
+Subtask 2.2: Create Management Users Using add-user Script
+# Create an admin user with SuperUser role
+./add-user.sh
+
+# Follow the prompts:
+# What type of user do you wish to add? 
+# a) Management User (mgmt-users.properties) 
+# b) Application User (application-users.properties)
+# (a): a
+
+# Enter the details for admin user:
+# Username : admin
+# Password : Admin@123
+# Re-enter Password : Admin@123
+# What groups do you want this user to belong to? (Please enter a comma separated list, or leave blank for none)[  ]: SuperUser
+# Is this correct yes/no? yes
+Create additional users for different roles:
+
+# Create system administrator user
+./add-user.sh
+# Username: sysadmin
+# Password: SysAdmin@123
+# Groups: Administrator
+
+# Create operator user
+./add-user.sh
+# Username: operator
+# Password: Operator@123
+# Groups: Operator
+
+# Create monitor user
+./add-user.sh
+# Username: monitor
+# Password: Monitor@123
+# Groups: Monitor
+Subtask 2.3: Verify User Creation
+# Check the created management users
+cat ../domain/configuration/mgmt-users.properties
+
+# Check the group assignments
+cat ../domain/configuration/mgmt-groups.properties
+Subtask 2.4: Configure Users Through Management CLI
+# Connect to the management CLI
+./jboss-cli.sh --connect --controller=localhost:9990
+
+# Once connected, you can manage users and roles
+# List current users
+/core-service=management/access=authorization/role-mapping=SuperUser:read-resource(recursive=true)
+
+# Add a new user to a role
+/core-service=management/access=authorization/role-mapping=Administrator/include=user-testadmin:add(name=testadmin)
+
+# Remove a user from a role
+/core-service=management/access=authorization/role-mapping=Administrator/include=user-testadmin:remove()
+
+# Exit CLI
+quit
+Task 3: Test User Roles by Accessing Management Tools
+Subtask 3.1: Test Web Management Console Access
+# Ensure the domain is running
+ps aux | grep java
+
+# If not running, start it
+./domain.sh &
+Open a web browser and navigate to the management console:
+
+URL: http://localhost:9990/console
+
+Subtask 3.2: Test SuperUser Role (admin)
+Login with admin credentials:
+
+Username: admin
+Password: Admin@123
+Verify SuperUser permissions:
+
+Navigate to Configuration → Subsystems
+Try to modify a subsystem configuration
+Access Runtime → Server Groups
+Attempt to start/stop servers
+Check Access Control → Roles
+Expected behavior: Full access to all management operations
+
+Subtask 3.3: Test Administrator Role (sysadmin)
+Logout and login with sysadmin credentials:
+
+Username: sysadmin
+Password: SysAdmin@123
+Verify Administrator permissions:
+
+Navigate to Configuration sections
+Try to modify configurations
+Access deployment operations
+Check server management capabilities
+Expected behavior: Can configure and manage most server aspects but cannot modify access control settings
+
+Subtask 3.4: Test Operator Role (operator)
+Login with operator credentials:
+
+Username: operator
+Password: Operator@123
+Verify Operator permissions:
+
+Navigate to Runtime sections
+Try to start/stop applications
+Attempt to modify configurations
+Check deployment capabilities
+Expected behavior: Can perform runtime operations but cannot modify configurations
+
+Subtask 3.5: Test Monitor Role (monitor)
+Login with monitor credentials:
+
+Username: monitor
+Password: Monitor@123
+Verify Monitor permissions:
+
+Navigate through various sections
+Try to modify any settings
+Check read-only access to metrics
+Attempt operational tasks
+Expected behavior: Read-only access to view server status and metrics
+
+Subtask 3.6: Test CLI Access with Different Roles
+# Test admin user CLI access
+./jboss-cli.sh --connect --controller=localhost:9990 --user=admin --password=Admin@123
+
+# Try administrative commands
+/subsystem=logging:read-resource
+/server-group=main-server-group:read-resource
+quit
+
+# Test operator user CLI access
+./jboss-cli.sh --connect --controller=localhost:9990 --user=operator --password=Operator@123
+
+# Try configuration changes (should fail)
+/subsystem=logging/console-handler=CONSOLE:write-attribute(name=level,value=DEBUG)
+quit
+
+# Test monitor user CLI access
+./jboss-cli.sh --connect --controller=localhost:9990 --user=monitor --password=Monitor@123
+
+# Try read operations (should work)
+/server-group=main-server-group:read-resource
+# Try write operations (should fail)
+/server-group=main-server-group:write-attribute(name=profile,value=default)
+quit
+Troubleshooting Common Issues
+Issue 1: XML Validation Errors
+Problem: Configuration file has syntax errors
+
+Solution:
+
+# Check XML syntax
+xmllint --noout domain.xml
+
+# If errors exist, restore backup and try again
+cp domain.xml.backup.* domain.xml
+Issue 2: User Authentication Failures
+Problem: Users cannot log in to management console
+
+Solution:
+
+# Verify user exists in properties file
+cat ../domain/configuration/mgmt-users.properties
+
+# Recreate user if necessary
+./add-user.sh
+
+# Check if domain controller is running
+ps aux | grep java
+Issue 3: Permission Denied Errors
+Problem: Users cannot perform expected operations
+
+Solution:
+
+# Check role mappings in CLI
+./jboss-cli.sh --connect
+/core-service=management/access=authorization:read-resource(recursive=true)
+
+# Verify user group assignments
+cat ../domain/configuration/mgmt-groups.properties
+Issue 4: Management Console Not Accessible
+Problem: Cannot access web management console
+
+Solution:
+
+# Check if management interface is bound correctly
+netstat -tlnp | grep 9990
+
+# Verify firewall settings
+sudo firewall-cmd --list-ports
+sudo firewall-cmd --add-port=9990/tcp --permanent
+sudo firewall-cmd --reload
+Verification and Testing
+Verification Checklist
+ Domain.xml contains proper security realm configuration
+ RBAC is enabled and configured
+ Management users are created with appropriate roles
+ SuperUser can access all management functions
+ Administrator has configuration access but not access control
+ Operator can perform runtime operations only
+ Monitor has read-only access
+ CLI access works with role-based permissions
+ Web console enforces role-based restrictions
+Testing Script
+Create a simple test script to verify role functionality:
+
+#!/bin/bash
+# test-roles.sh
+
+echo "Testing JBoss EAP Role-Based Access Control"
+echo "=========================================="
+
+# Test admin access
+echo "Testing SuperUser (admin) access..."
+./jboss-cli.sh --connect --user=admin --password=Admin@123 --command="/subsystem=logging:read-resource" > /dev/null 2>&1
+if [ $? -eq 0 ]; then
+    echo "✓ SuperUser access: PASSED"
+else
+    echo "✗ SuperUser access: FAILED"
+fi
+
+# Test operator access to read operations
+echo "Testing Operator read access..."
+./jboss-cli.sh --connect --user=operator --password=Operator@123 --command="/server-group=main-server-group:read-resource" > /dev/null 2>&1
+if [ $? -eq 0 ]; then
+    echo "✓ Operator read access: PASSED"
+else
+    echo "✗ Operator read access: FAILED"
+fi
+
+# Test monitor restricted access
+echo "Testing Monitor write restriction..."
+./jboss-cli.sh --connect --user=monitor --password=Monitor@123 --command="/subsystem=logging/console-handler=CONSOLE:write-attribute(name=level,value=DEBUG)" > /dev/null 2>&1
+if [ $? -ne 0 ]; then
+    echo "✓ Monitor write restriction: PASSED"
+else
+    echo "✗ Monitor write restriction: FAILED"
+fi
+
+echo "Role testing completed."
+Make the script executable and run it:
+
+chmod +x test-roles.sh
+./test-roles.sh
+Conclusion
+In this lab, you have successfully:
+
+• Configured security realms and RBAC in JBoss EAP/WildFly by editing the domain.xml configuration file • Created multiple user accounts with different role assignments using both the add-user script and management CLI • Implemented role-based access control with four distinct permission levels: SuperUser, Administrator, Operator, and Monitor • Tested and validated that each role has appropriate access permissions through both web console and CLI interfaces • Applied security best practices for enterprise application server management
+
+Why This Matters: Role-based access control is crucial for enterprise security. It ensures that users only have access to the functions they need for their job responsibilities, following the principle of least privilege. This reduces security risks and helps maintain compliance with organizational policies and regulatory requirements.
+
+Real-World Applications: The skills learned in this lab are directly applicable to:
+
+Managing production JBoss EAP/WildFly environments
+Implementing security policies in enterprise applications
+Preparing for Red Hat JBoss Application Administration certification
+Designing secure multi-user application server environments
+You now have the knowledge to implement comprehensive user role management in JBoss EAP/WildFly environments, ensuring secure and controlled access to critical application server management functions.
