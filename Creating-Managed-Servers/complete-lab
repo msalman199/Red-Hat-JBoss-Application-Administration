@@ -1,0 +1,217 @@
+Lab 5: Creating Managed Servers
+Objectives
+By the end of this lab, students will be able to:
+
+• Configure server instances within host controllers in a JBoss EAP domain environment • Add servers to server groups and verify their configuration settings • Start and manage servers using the jboss-cli.sh command-line interface • Understand the relationship between host controllers, server groups, and managed servers • Troubleshoot common issues related to managed server creation and startup
+
+Prerequisites
+Before starting this lab, students should have:
+
+• Basic understanding of JBoss EAP domain mode architecture • Familiarity with Linux command-line operations • Knowledge of XML configuration file structure • Completion of previous labs covering domain controller setup • Understanding of server groups and profiles concepts
+
+Lab Environment
+Ready-to-Use Cloud Machines: Al Nafi provides pre-configured Linux-based cloud machines with JBoss EAP already installed. Simply click Start Lab to access your environment - no need to build your own VM or install software.
+
+Your lab environment includes: • CentOS/RHEL 8 Linux system • JBoss EAP 7.4 installed in /opt/jboss-eap • Domain controller already configured and running • Host controller configured and connected to domain controller
+
+Task 1: Configure Server Instances Within Host Controllers
+Subtask 1.1: Examine Current Domain Configuration
+First, let's examine the current domain setup and understand the existing configuration.
+
+Connect to your lab machine and navigate to the JBoss EAP directory:
+cd /opt/jboss-eap
+Check if the domain controller is running:
+ps aux | grep java | grep domain
+Start the domain controller if not running:
+./bin/domain.sh &
+Wait for startup (approximately 30-60 seconds), then connect to the management CLI:
+./bin/jboss-cli.sh --connect --controller=localhost:9990
+List current host controllers:
+/host=*:read-resource
+Examine existing server configurations:
+/host=master/server-config=*:read-resource
+Subtask 1.2: Create New Server Instance Configuration
+Now we'll create a new managed server instance within the host controller.
+
+Create a new server configuration named web-server-01:
+/host=master/server-config=web-server-01:add(group=main-server-group, socket-binding-port-offset=150)
+Verify the server configuration was created:
+/host=master/server-config=web-server-01:read-resource
+Create another server configuration named web-server-02:
+/host=master/server-config=web-server-02:add(group=main-server-group, socket-binding-port-offset=250)
+Set auto-start to false for controlled startup:
+/host=master/server-config=web-server-01:write-attribute(name=auto-start, value=false)
+/host=master/server-config=web-server-02:write-attribute(name=auto-start, value=false)
+Subtask 1.3: Configure Server Instance Properties
+Let's configure additional properties for our server instances.
+
+Set JVM heap size for web-server-01:
+/host=master/server-config=web-server-01/jvm=default:add(heap-size=512m, max-heap-size=1024m)
+Configure system properties for the server:
+/host=master/server-config=web-server-01/system-property=server.name:add(value=WebServer01)
+Set JVM options for debugging (optional):
+/host=master/server-config=web-server-01/jvm=default:write-attribute(name=debug-enabled, value=true)
+/host=master/server-config=web-server-01/jvm=default:write-attribute(name=debug-options, value="-agentlib:jdwp=transport=dt_socket,address=8787,server=y,suspend=n")
+Task 2: Add Servers to Server Groups and Verify Configuration
+Subtask 2.1: Examine Existing Server Groups
+Understanding server groups is crucial for proper server management.
+
+List all available server groups:
+/server-group=*:read-resource
+Examine the main-server-group configuration:
+/server-group=main-server-group:read-resource(recursive=true)
+Check which profile the server group uses:
+/server-group=main-server-group:read-attribute(name=profile)
+Subtask 2.2: Create a Custom Server Group
+Let's create a new server group for our web servers.
+
+Create a new server group called web-server-group:
+/server-group=web-server-group:add(profile=full, socket-binding-group=full-sockets)
+Configure deployment scanner for the new server group:
+/server-group=web-server-group/deployment-overlay=web-overlay:add
+Set server group properties:
+/server-group=web-server-group/system-property=group.name:add(value=WebServerGroup)
+Subtask 2.3: Move Servers to New Server Group
+Now let's move our created servers to the new server group.
+
+Change web-server-01 to use the new server group:
+/host=master/server-config=web-server-01:write-attribute(name=group, value=web-server-group)
+Change web-server-02 to use the new server group:
+/host=master/server-config=web-server-02:write-attribute(name=group, value=web-server-group)
+Verify the server group assignments:
+/host=master/server-config=web-server-01:read-attribute(name=group)
+/host=master/server-config=web-server-02:read-attribute(name=group)
+Subtask 2.4: Verify Server Configuration
+Let's verify all our configurations are correct.
+
+Check complete server configuration for web-server-01:
+/host=master/server-config=web-server-01:read-resource(recursive=true)
+Verify socket binding port offsets:
+/host=master/server-config=web-server-01:read-attribute(name=socket-binding-port-offset)
+/host=master/server-config=web-server-02:read-attribute(name=socket-binding-port-offset)
+List all servers in the web-server-group:
+/server-group=web-server-group:read-children-names(child-type=server-config)
+Task 3: Start Managed Servers Using jboss-cli.sh
+Subtask 3.1: Start Individual Servers
+Now we'll start our managed servers using the CLI.
+
+Start web-server-01:
+/host=master/server-config=web-server-01:start
+Check the server status:
+/host=master/server-config=web-server-01:read-attribute(name=server-state)
+Wait for the server to fully start (check until status shows "running"):
+/host=master/server-config=web-server-01:read-attribute(name=server-state)
+Start web-server-02:
+/host=master/server-config=web-server-02:start
+Subtask 3.2: Verify Server Startup
+Let's verify that our servers started correctly.
+
+Check both server statuses:
+/host=master/server-config=web-server-01:read-attribute(name=server-state)
+/host=master/server-config=web-server-02:read-attribute(name=server-state)
+Verify server processes are running (exit CLI first):
+exit
+ps aux | grep java | grep web-server
+Check server log files:
+tail -f /opt/jboss-eap/domain/servers/web-server-01/log/server.log
+Press Ctrl+C to exit the log view.
+
+Subtask 3.3: Test Server Connectivity
+Let's verify our servers are accessible on their configured ports.
+
+Reconnect to CLI:
+./bin/jboss-cli.sh --connect --controller=localhost:9990
+Check HTTP ports (default 8080 + offset):
+exit
+netstat -tlnp | grep :8230  # web-server-01 (8080 + 150)
+netstat -tlnp | grep :8330  # web-server-02 (8080 + 250)
+Test HTTP connectivity:
+curl -I http://localhost:8230
+curl -I http://localhost:8330
+Subtask 3.4: Manage Server Groups
+Learn how to manage entire server groups at once.
+
+Reconnect to CLI:
+./bin/jboss-cli.sh --connect --controller=localhost:9990
+Stop all servers in the web-server-group:
+/server-group=web-server-group:stop-servers
+Start all servers in the web-server-group:
+/server-group=web-server-group:start-servers
+Check the status of all servers in the group:
+/server-group=web-server-group:read-attribute(name=server-state)
+Subtask 3.5: Advanced Server Management
+Let's explore some advanced management operations.
+
+Restart a specific server:
+/host=master/server-config=web-server-01:restart
+Reload server configuration:
+/host=master/server-config=web-server-01:reload
+Check server runtime information:
+/host=master/server=web-server-01:read-attribute(name=server-state)
+/host=master/server=web-server-01:read-attribute(name=launch-type)
+View server runtime resources:
+/host=master/server=web-server-01/subsystem=undertow:read-resource
+Troubleshooting Common Issues
+Issue 1: Server Won't Start
+Symptoms: Server state remains "stopped" or shows "failed"
+
+Solutions:
+
+Check server logs:
+tail -50 /opt/jboss-eap/domain/servers/web-server-01/log/server.log
+Verify port availability:
+netstat -tlnp | grep :8230
+Check JVM memory settings:
+/host=master/server-config=web-server-01/jvm=default:read-resource
+Issue 2: Port Conflicts
+Symptoms: "Address already in use" errors
+
+Solutions:
+
+Verify port offsets are unique:
+/host=master/server-config=*:read-attribute(name=socket-binding-port-offset)
+Change port offset if needed:
+/host=master/server-config=web-server-01:write-attribute(name=socket-binding-port-offset, value=300)
+Issue 3: Server Group Configuration Issues
+Symptoms: Servers can't find profiles or socket binding groups
+
+Solutions:
+
+Verify server group configuration:
+/server-group=web-server-group:read-resource
+Check if profile exists:
+/profile=full:read-resource
+Verify socket binding group:
+/socket-binding-group=full-sockets:read-resource
+Verification Commands
+Use these commands to verify your lab completion:
+
+# Check all server configurations
+/host=master/server-config=*:read-resource
+
+# Verify server group membership
+/server-group=web-server-group:read-children-names(child-type=server-config)
+
+# Check server states
+/host=master/server-config=web-server-01:read-attribute(name=server-state)
+/host=master/server-config=web-server-02:read-attribute(name=server-state)
+
+# Verify port offsets
+/host=master/server-config=web-server-01:read-attribute(name=socket-binding-port-offset)
+/host=master/server-config=web-server-02:read-attribute(name=socket-binding-port-offset)
+Conclusion
+In this lab, you have successfully:
+
+• Configured server instances within host controllers, learning how to create and customize managed server configurations with specific properties like JVM settings and port offsets
+
+• Added servers to server groups and verified their configuration, understanding how server groups provide centralized management and configuration inheritance
+
+• Started managed servers using the jboss-cli.sh command-line interface, mastering both individual server management and group-level operations
+
+• Gained practical experience with JBoss EAP domain mode architecture, which is essential for enterprise-level application server management
+
+This knowledge is crucial for Red Hat JBoss Application Administration as it forms the foundation for managing multiple server instances in production environments. Understanding managed servers and server groups enables you to efficiently deploy, configure, and maintain large-scale JBoss EAP installations.
+
+The skills you've developed in this lab directly apply to real-world scenarios where you need to manage multiple application server instances across different environments, ensuring consistent configuration and simplified administration through the domain controller architecture.
+
+Next Steps: In upcoming labs, you'll learn about deploying applications to these managed servers and implementing advanced configuration management techniques across server groups.
