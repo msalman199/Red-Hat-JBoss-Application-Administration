@@ -1,0 +1,602 @@
+Lab 2: Configuring the Domain Controller (DC)
+Objectives
+By the end of this lab, students will be able to:
+
+• Understand the architecture and components of JBoss EAP domain mode • Configure domain.xml to define server profiles, server groups, and socket binding groups • Set up and configure a domain controller in JBoss EAP • Manage domain-wide configurations and deployments • Troubleshoot common domain controller configuration issues • Demonstrate proficiency in JBoss EAP domain administration tasks
+
+Prerequisites
+Before starting this lab, students should have:
+
+• Basic understanding of Linux command line operations • Familiarity with XML file structure and editing • Knowledge of Java application server concepts • Understanding of network concepts (IP addresses, ports, protocols) • Completion of Lab 1 or equivalent JBoss EAP installation experience • Basic text editor skills (vi/vim or nano)
+
+Lab Environment
+Ready-to-Use Cloud Machines: Al Nafi provides pre-configured Linux-based cloud machines with JBoss EAP already installed. Simply click Start Lab to access your environment - no need to build your own VM or install software.
+
+Your lab environment includes: • CentOS/RHEL 8 Linux system • JBoss EAP 7.4 installed in /opt/jboss-eap • Java 8 or 11 JDK pre-configured • Network access for domain controller communication
+
+Task 1: Understanding Domain Mode Architecture
+Subtask 1.1: Explore the Domain Structure
+First, let's examine the JBoss EAP domain structure and understand the key components.
+
+Navigate to the JBoss EAP installation directory:
+cd /opt/jboss-eap
+ls -la
+Examine the domain directory structure:
+ls -la domain/
+View the current domain configuration:
+ls -la domain/configuration/
+Key Files Explained: • domain.xml - Main domain configuration file containing profiles, server groups, and socket bindings • host.xml - Host-specific configuration including host controller and server definitions • application-roles.properties - User role mappings for management • application-users.properties - Management user credentials
+
+Subtask 1.2: Backup Original Configuration
+Before making changes, create backups of the original configuration files.
+
+cd /opt/jboss-eap/domain/configuration/
+cp domain.xml domain.xml.backup
+cp host.xml host.xml.backup
+Task 2: Configuring domain.xml - Defining Profiles
+Subtask 2.1: Understanding Server Profiles
+Server profiles define the subsystems and their configurations that will be used by server groups.
+
+Open domain.xml for editing:
+vi domain.xml
+Locate the profiles section (around line 20-30):
+<profiles>
+    <profile name="default">
+        <!-- Existing subsystems -->
+    </profile>
+</profiles>
+Subtask 2.2: Create a Custom Web Profile
+Add a new profile optimized for web applications:
+
+Add the following profile after the existing profiles (before the </profiles> closing tag):
+<profile name="web-profile">
+    <subsystem xmlns="urn:jboss:domain:logging:8.0">
+        <console-handler name="CONSOLE">
+            <level name="INFO"/>
+            <formatter>
+                <named-formatter name="COLOR-PATTERN"/>
+            </formatter>
+        </console-handler>
+        <periodic-rotating-file-handler name="FILE" autoflush="true">
+            <formatter>
+                <named-formatter name="PATTERN"/>
+            </formatter>
+            <file relative-to="jboss.server.log.dir" path="server.log"/>
+            <suffix value=".yyyy-MM-dd"/>
+            <append value="true"/>
+        </periodic-rotating-file-handler>
+        <logger category="com.arjuna">
+            <level name="WARN"/>
+        </logger>
+        <logger category="org.jboss.as.config">
+            <level name="DEBUG"/>
+        </logger>
+        <root-logger>
+            <level name="INFO"/>
+            <handlers>
+                <handler name="CONSOLE"/>
+                <handler name="FILE"/>
+            </handlers>
+        </root-logger>
+        <formatter name="PATTERN" pattern-formatter="%d{yyyy-MM-dd HH:mm:ss,SSS} %-5p [%c] (%t) %s%e%n"/>
+        <formatter name="COLOR-PATTERN" pattern-formatter="%K{level}%d{HH:mm:ss,SSS} %-5p [%c] (%t) %s%e%n"/>
+    </subsystem>
+    <subsystem xmlns="urn:jboss:domain:bean-validation:1.0"/>
+    <subsystem xmlns="urn:jboss:domain:datasources:6.0">
+        <datasources>
+            <datasource jndi-name="java:jboss/datasources/ExampleDS" pool-name="ExampleDS" enabled="true" use-java-context="true" statistics-enabled="${wildfly.datasources.statistics-enabled:${wildfly.statistics-enabled:false}}">
+                <connection-url>jdbc:h2:mem:test;DB_CLOSE_DELAY=-1;DB_CLOSE_ON_EXIT=FALSE</connection-url>
+                <driver>h2</driver>
+                <security>
+                    <user-name>sa</user-name>
+                    <password>sa</password>
+                </security>
+            </datasource>
+            <drivers>
+                <driver name="h2" module="com.h2database.h2">
+                    <xa-datasource-class>org.h2.jdbcx.JdbcDataSource</xa-datasource-class>
+                </driver>
+            </drivers>
+        </datasources>
+    </subsystem>
+    <subsystem xmlns="urn:jboss:domain:deployment-scanner:2.0">
+        <deployment-scanner path="deployments" relative-to="jboss.server.base.dir" scan-interval="5000" runtime-failure-causes-rollback="${jboss.deployment.scanner.rollback.on.failure:false}"/>
+    </subsystem>
+    <subsystem xmlns="urn:jboss:domain:ee:5.0">
+        <spec-descriptor-property-replacement>false</spec-descriptor-property-replacement>
+        <concurrent>
+            <context-services>
+                <context-service name="default" jndi-name="java:jboss/ee/concurrency/context/default" use-transaction-setup-provider="true"/>
+            </context-services>
+            <managed-thread-factories>
+                <managed-thread-factory name="default" jndi-name="java:jboss/ee/concurrency/factory/default" context-service="default"/>
+            </managed-thread-factories>
+            <managed-executor-services>
+                <managed-executor-service name="default" jndi-name="java:jboss/ee/concurrency/executor/default" context-service="default" hung-task-threshold="60000" keepalive-time="5000"/>
+            </managed-executor-services>
+            <managed-scheduled-executor-services>
+                <managed-scheduled-executor-service name="default" jndi-name="java:jboss/ee/concurrency/scheduler/default" context-service="default" hung-task-threshold="60000" keepalive-time="3000"/>
+            </managed-scheduled-executor-services>
+        </concurrent>
+        <default-bindings context-service="java:jboss/ee/concurrency/context/default" datasource="java:jboss/datasources/ExampleDS" managed-executor-service="java:jboss/ee/concurrency/executor/default" managed-scheduled-executor-service="java:jboss/ee/concurrency/scheduler/default" managed-thread-factory="java:jboss/ee/concurrency/factory/default"/>
+    </subsystem>
+    <subsystem xmlns="urn:jboss:domain:ejb3:8.0">
+        <session-bean>
+            <stateless>
+                <bean-instance-pool-ref pool-name="slsb-strict-max-pool"/>
+            </stateless>
+            <stateful default-access-timeout="5000" cache-ref="simple" passivation-disabled-cache-ref="simple"/>
+            <singleton default-access-timeout="5000"/>
+        </session-bean>
+        <pools>
+            <bean-instance-pools>
+                <strict-max-pool name="slsb-strict-max-pool" derive-size="from-worker-pools" instance-acquisition-timeout="5" instance-acquisition-timeout-unit="MINUTES"/>
+                <strict-max-pool name="mdb-strict-max-pool" derive-size="from-cpu-count" instance-acquisition-timeout="5" instance-acquisition-timeout-unit="MINUTES"/>
+            </bean-instance-pools>
+        </pools>
+        <caches>
+            <cache name="simple"/>
+            <cache name="distributable" passivation-store-ref="infinispan" aliases="passivating clustered"/>
+        </caches>
+        <passivation-stores>
+            <passivation-store name="infinispan" cache-container="ejb" max-size="10000"/>
+        </passivation-stores>
+        <async thread-pool-name="default"/>
+        <timer-service thread-pool-name="default" default-data-store="default-file-store">
+            <data-stores>
+                <file-data-store name="default-file-store" path="timer-service-data" relative-to="jboss.server.data.dir"/>
+            </data-stores>
+        </timer-service>
+        <remote connector-ref="http-remoting-connector" thread-pool-name="default"/>
+        <thread-pools>
+            <thread-pool name="default">
+                <max-threads count="10"/>
+                <keepalive-time time="100" unit="milliseconds"/>
+            </thread-pool>
+        </thread-pools>
+        <default-security-domain value="other"/>
+        <default-missing-method-permissions-deny-access value="true"/>
+        <statistics enabled="${wildfly.ejb3.statistics-enabled:${wildfly.statistics-enabled:false}}"/>
+        <log-system-exceptions value="true"/>
+    </subsystem>
+    <subsystem xmlns="urn:jboss:domain:io:3.0">
+        <worker name="default"/>
+        <buffer-pool name="default"/>
+    </subsystem>
+    <subsystem xmlns="urn:jboss:domain:infinispan:11.0">
+        <cache-container name="ejb" default-cache="passivation" modules="org.wildfly.clustering.ejb.infinispan">
+            <local-cache name="passivation">
+                <locking isolation="REPEATABLE_READ"/>
+                <transaction mode="BATCH"/>
+                <file-store passivation="true" purge="false"/>
+            </local-cache>
+        </cache-container>
+        <cache-container name="web" default-cache="passivation" modules="org.wildfly.clustering.web.infinispan">
+            <local-cache name="passivation">
+                <locking isolation="REPEATABLE_READ"/>
+                <transaction mode="BATCH"/>
+                <file-store passivation="true" purge="false"/>
+            </local-cache>
+        </cache-container>
+    </subsystem>
+    <subsystem xmlns="urn:jboss:domain:jca:5.0">
+        <archive-validation enabled="true" fail-on-error="true" fail-on-warn="false"/>
+        <bean-validation enabled="true"/>
+        <default-workmanager>
+            <short-running-threads>
+                <core-threads count="50"/>
+                <queue-length count="50"/>
+                <max-threads count="50"/>
+                <keepalive-time time="10" unit="seconds"/>
+            </short-running-threads>
+            <long-running-threads>
+                <core-threads count="50"/>
+                <queue-length count="50"/>
+                <max-threads count="50"/>
+                <keepalive-time time="10" unit="seconds"/>
+            </long-running-threads>
+        </default-workmanager>
+        <cached-connection-manager/>
+    </subsystem>
+    <subsystem xmlns="urn:jboss:domain:jdr:1.0"/>
+    <subsystem xmlns="urn:jboss:domain:jmx:1.3">
+        <expose-resolved-model/>
+        <expose-expression-model/>
+        <remoting-connector/>
+    </subsystem>
+    <subsystem xmlns="urn:jboss:domain:jpa:1.1">
+        <jpa default-datasource="" default-extended-persistence-inheritance="DEEP"/>
+    </subsystem>
+    <subsystem xmlns="urn:jboss:domain:jsf:1.1"/>
+    <subsystem xmlns="urn:jboss:domain:jsr77:1.0"/>
+    <subsystem xmlns="urn:jboss:domain:naming:2.0">
+        <remote-naming/>
+    </subsystem>
+    <subsystem xmlns="urn:jboss:domain:pojo:1.0"/>
+    <subsystem xmlns="urn:jboss:domain:remoting:4.0">
+        <http-connector name="http-remoting-connector" connector-ref="default" security-realm="ApplicationRealm"/>
+    </subsystem>
+    <subsystem xmlns="urn:jboss:domain:resource-adapters:6.0"/>
+    <subsystem xmlns="urn:jboss:domain:request-controller:1.0"/>
+    <subsystem xmlns="urn:jboss:domain:sar:1.0"/>
+    <subsystem xmlns="urn:jboss:domain:security-manager:1.0">
+        <deployment-permissions>
+            <maximum-set>
+                <permission class="java.security.AllPermission"/>
+            </maximum-set>
+        </deployment-permissions>
+    </subsystem>
+    <subsystem xmlns="urn:jboss:domain:security:2.0">
+        <security-domains>
+            <security-domain name="other" cache-type="default">
+                <authentication>
+                    <login-module code="Remoting" flag="optional">
+                        <module-option name="password-stacking" value="useFirstPass"/>
+                    </login-module>
+                    <login-module code="RealmDirect" flag="required">
+                        <module-option name="password-stacking" value="useFirstPass"/>
+                    </login-module>
+                </authentication>
+            </security-domain>
+            <security-domain name="jboss-web-policy" cache-type="default">
+                <authorization>
+                    <policy-module code="Delegating" flag="required"/>
+                </authorization>
+            </security-domain>
+            <security-domain name="jboss-ejb-policy" cache-type="default">
+                <authorization>
+                    <policy-module code="Delegating" flag="required"/>
+                </authorization>
+            </security-domain>
+            <security-domain name="jaspitest" cache-type="default">
+                <authentication-jaspi>
+                    <login-module-stack name="dummy">
+                        <login-module code="Dummy" flag="optional"/>
+                    </login-module-stack>
+                    <auth-module code="Dummy"/>
+                </authentication-jaspi>
+            </security-domain>
+        </security-domains>
+    </subsystem>
+    <subsystem xmlns="urn:jboss:domain:transactions:5.0">
+        <core-environment>
+            <process-id>
+                <uuid/>
+            </process-id>
+        </core-environment>
+        <recovery-environment socket-binding="txn-recovery-environment" status-socket-binding="txn-status-manager"/>
+    </subsystem>
+    <subsystem xmlns="urn:jboss:domain:undertow:10.0" default-server="default-server" default-virtual-host="default-host" default-servlet-container="default" default-security-domain="other" statistics-enabled="${wildfly.undertow.statistics-enabled:${wildfly.statistics-enabled:false}}">
+        <buffer-cache name="default"/>
+        <server name="default-server">
+            <http-listener name="default" socket-binding="http" redirect-socket="https" enable-http2="true"/>
+            <https-listener name="https" socket-binding="https" security-realm="ApplicationRealm" enable-http2="true"/>
+            <host name="default-host" alias="localhost">
+                <location name="/" handler="welcome-content"/>
+                <http-invoker security-realm="ApplicationRealm"/>
+            </host>
+        </server>
+        <servlet-container name="default">
+            <jsp-config/>
+            <websockets/>
+        </servlet-container>
+        <handlers>
+            <file name="welcome-content" path="${jboss.home.dir}/welcome-content"/>
+        </handlers>
+    </subsystem>
+    <subsystem xmlns="urn:jboss:domain:webservices:2.0" statistics-enabled="${wildfly.webservices.statistics-enabled:${wildfly.statistics-enabled:false}}">
+        <wsdl-host>${jboss.bind.address:127.0.0.1}</wsdl-host>
+        <endpoint-config name="Standard-Endpoint-Config"/>
+        <endpoint-config name="Recording-Endpoint-Config">
+            <pre-handler-chain name="recording-handlers" protocol-bindings="##SOAP11_HTTP ##SOAP11_HTTP_MTOM ##SOAP12_HTTP ##SOAP12_HTTP_MTOM">
+                <handler name="RecordingHandler" class="org.jboss.ws.common.invocation.RecordingServerHandler"/>
+            </pre-handler-chain>
+        </endpoint-config>
+        <client-config name="Standard-Client-Config"/>
+    </subsystem>
+    <subsystem xmlns="urn:jboss:domain:weld:4.0"/>
+</profile>
+Save the file (in vi: press Esc, then type :wq and press Enter)
+Task 3: Configuring Socket Binding Groups
+Subtask 3.1: Understanding Socket Binding Groups
+Socket binding groups define the network interfaces and ports that server groups will use.
+
+Open domain.xml again:
+vi domain.xml
+Locate the socket-binding-groups section (near the end of the file):
+<socket-binding-groups>
+    <socket-binding-group name="standard-sockets" default-interface="public">
+        <!-- Existing socket bindings -->
+    </socket-binding-group>
+</socket-binding-groups>
+Subtask 3.2: Create a Custom Socket Binding Group
+Add a new socket binding group for web applications:
+
+Add the following socket binding group after the existing ones:
+<socket-binding-group name="web-sockets" default-interface="public" port-offset="100">
+    <socket-binding name="management-http" interface="management" port="${jboss.management.http.port:9990}"/>
+    <socket-binding name="management-https" interface="management" port="${jboss.management.https.port:9993}"/>
+    <socket-binding name="ajp" port="${jboss.ajp.port:8009}"/>
+    <socket-binding name="http" port="${jboss.http.port:8080}"/>
+    <socket-binding name="https" port="${jboss.https.port:8443}"/>
+    <socket-binding name="txn-recovery-environment" port="4712"/>
+    <socket-binding name="txn-status-manager" port="4713"/>
+    <outbound-socket-binding name="mail-smtp">
+        <remote-destination host="localhost" port="25"/>
+    </outbound-socket-binding>
+</socket-binding-group>
+Save the file
+Task 4: Configuring Server Groups
+Subtask 4.1: Understanding Server Groups
+Server groups define collections of servers that share the same profile and socket binding group configuration.
+
+Locate the server-groups section in domain.xml:
+<server-groups>
+    <server-group name="main-server-group" profile="default">
+        <!-- Existing configuration -->
+    </server-group>
+</server-groups>
+Subtask 4.2: Create Custom Server Groups
+Add new server groups that use our custom profile and socket bindings:
+
+Add the following server groups after the existing ones:
+<server-group name="web-server-group" profile="web-profile">
+    <socket-binding-group ref="web-sockets"/>
+    <deployments/>
+    <system-properties>
+        <property name="server.group.type" value="web"/>
+    </system-properties>
+</server-group>
+
+<server-group name="backend-server-group" profile="default">
+    <socket-binding-group ref="standard-sockets"/>
+    <deployments/>
+    <system-properties>
+        <property name="server.group.type" value="backend"/>
+    </system-properties>
+</server-group>
+Save the file
+Task 5: Setting Up the Domain Controller
+Subtask 5.1: Configure Host Controller
+The host controller manages the servers on a particular host and communicates with the domain controller.
+
+Open host.xml for editing:
+vi host.xml
+Locate the domain-controller section:
+<domain-controller>
+    <local/>
+</domain-controller>
+Verify the management interfaces section:
+<management-interfaces>
+    <native-interface security-realm="ManagementRealm">
+        <socket interface="management" port="${jboss.management.native.port:9999}"/>
+    </native-interface>
+    <http-interface security-realm="ManagementRealm" http-upgrade-enabled="true">
+        <socket interface="management" port="${jboss.management.http.port:9990}"/>
+    </http-interface>
+</management-interfaces>
+Subtask 5.2: Configure Server Instances
+Define the actual server instances that will run on this host:
+
+Locate the servers section in host.xml:
+<servers>
+    <server name="server-one" group="main-server-group">
+        <!-- Existing configuration -->
+    </server>
+</servers>
+Replace the servers section with the following configuration:
+<servers>
+    <server name="web-server-01" group="web-server-group" auto-start="true">
+        <socket-bindings port-offset="0"/>
+        <system-properties>
+            <property name="server.name" value="web-server-01"/>
+        </system-properties>
+    </server>
+    
+    <server name="web-server-02" group="web-server-group" auto-start="false">
+        <socket-bindings port-offset="200"/>
+        <system-properties>
+            <property name="server.name" value="web-server-02"/>
+        </system-properties>
+    </server>
+    
+    <server name="backend-server-01" group="backend-server-group" auto-start="true">
+        <socket-bindings port-offset="300"/>
+        <system-properties>
+            <property name="server.name" value="backend-server-01"/>
+        </system-properties>
+    </server>
+</servers>
+Save the file
+Subtask 5.3: Create Management User
+Create a management user for domain administration:
+
+Navigate to the bin directory:
+cd /opt/jboss-eap/bin
+Run the add-user script:
+./add-user.sh
+Follow the prompts:
+Select option a for Management User
+Username: admin
+Password: Admin123!
+Confirm password: Admin123!
+Groups: Press Enter (leave empty)
+Is this user going to be used for one AS process: no
+Task 6: Starting and Testing the Domain Controller
+Subtask 6.1: Start the Domain Controller
+Start the domain controller:
+cd /opt/jboss-eap/bin
+./domain.sh
+Monitor the startup logs. You should see messages indicating:
+Domain controller starting
+Host controller connecting
+Server instances starting
+Deployment scanner activation
+Subtask 6.2: Verify Domain Controller Status
+Open a new terminal (keep the domain controller running in the first terminal)
+
+Check running processes:
+
+ps aux | grep java
+Verify network ports:
+netstat -tlnp | grep java
+You should see ports like:
+
+9990 (Management HTTP)
+9999 (Management Native)
+8080 (HTTP for web-server-01)
+8380 (HTTP for web-server-02, if started)
+8680 (HTTP for backend-server-01)
+Subtask 6.3: Access Management Console
+Open a web browser and navigate to:
+http://localhost:9990/console
+Login with credentials:
+
+Username: admin
+Password: Admin123!
+Explore the management console:
+
+Navigate to Runtime tab
+View Server Groups
+Check Server Instances
+Examine Deployments
+Task 7: Managing the Domain Through CLI
+Subtask 7.1: Connect to Domain Controller via CLI
+Open a new terminal
+
+Connect to the domain controller:
+
+cd /opt/jboss-eap/bin
+./jboss-cli.sh --connect
+Verify connection:
+[domain@localhost:9990 /] :whoami
+Subtask 7.2: Domain Management Commands
+Execute the following CLI commands to manage your domain:
+
+List all server groups:
+[domain@localhost:9990 /] /server-group=*:read-resource
+Check server group status:
+[domain@localhost:9990 /] /server-group=web-server-group:read-attribute(name=profile)
+List all servers:
+[domain@localhost:9990 /] /host=master/server=*:read-resource
+Check server status:
+[domain@localhost:9990 /] /host=master/server=web-server-01:read-attribute(name=server-state)
+Start a stopped server:
+[domain@localhost:9990 /] /host=master/server-config=web-server-02:start
+Stop a running server:
+[domain@localhost:9990 /] /host=master/server-config=web-server-02:stop
+Subtask 7.3: Deploy Application to Server Group
+Create a simple test application:
+mkdir -p /tmp/test-app/WEB-INF
+Create web.xml:
+cat > /tmp/test-app/WEB-INF/web.xml << 'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<web-app xmlns="http://java.sun.com/xml/ns/javaee"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://java.sun.com/xml/ns/javaee
+         http://java.sun.com/xml/ns/javaee/web-app_3_0.xsd"
+         version="3.0">
+    <display-name>Test Application</display-name>
+</web-app>
+EOF
+Create index.html:
+cat > /tmp/test-app/index.html << 'EOF'
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Domain Test Application</title>
+</head>
+<body>
+    <h1>Welcome to JBoss EAP Domain Mode</h1>
+    <p>This application is deployed across the domain.</p>
+    <p>Server: <%= System.getProperty("server.name", "unknown") %></p>
+</body>
+</html>
+EOF
+Create WAR file:
+cd /tmp/test-app
+jar -cvf ../test-app.war *
+Deploy to server group via CLI:
+[domain@localhost:9990 /] deploy /tmp/test-app.war --server-groups=web-server-group
+Verify deployment:
+[domain@localhost:9990 /] /server-group=web-server-group/deployment=test-app.war:read-resource
+Test the application:
+curl http://localhost:8080/test-app/
+curl http://localhost:8380/test-app/
+Troubleshooting Common Issues
+Issue 1: Port Conflicts
+Problem: Server fails to start due to port already in use
+
+Solution:
+
+# Check what's using the port
+netstat -tlnp | grep 8080
+
+# Kill the process if necessary
+kill -9 <PID>
+
+# Or modify port-offset in host.xml
+Issue 2: Permission Denied
+Problem: Cannot write to log files or deployment directory
+
+Solution:
+
+# Check ownership
+ls -la /opt/jboss-eap/domain/
+
+# Fix ownership if needed
+sudo chown -R jboss:jboss /opt/jboss-eap/domain/
+Issue 3: Server Won't Start
+Problem: Server instance fails to start
+
+Solution:
+
+Check server logs:
+tail -f /opt/jboss-eap/domain/servers/web-server-01/log/server.log
+Verify configuration syntax:
+cd /opt/jboss-eap/bin
+./domain.sh --help
+Start in debug mode:
+./domain.sh --debug
+Issue 4: Management Console Access
+Problem: Cannot access management console
+
+Solution:
+
+Verify management interface binding:
+netstat -tlnp | grep 9990
+Check firewall settings:
+sudo firewall-cmd --list-ports
+sudo firewall-cmd --add-port=9990/tcp --permanent
+sudo firewall-cmd --reload
+Verify user credentials:
+cat /opt/jboss-eap/domain/configuration/mgmt-users.properties
+Validation and Testing
+Test 1: Verify Domain Configuration
+Check domain.xml syntax:
+cd /opt/jboss-eap/bin
+./jboss-cli.sh --file=/dev/stdin << 'EOF'
+embed-server --domain-config=domain.xml
+:read-resource
+quit
+EOF
+Test 2: Verify Server Group Functionality
+Deploy test application to different server groups:
+# Connect to CLI
+./jboss-cli.sh --connect
+
+# Deploy to web-server-group
+deploy /tmp/test-app.war --server-groups=web-server-group
+
+# Deploy to backend-server-group  
+deploy /tmp/test-app.war --server-groups=backend-server-group --name=backend-test-app.war
+Test 3: Verify Load Distribution
+Start multiple servers in web-server-group:
+[domain@localhost:9990 /] /host=master/server-config=web-server-02:start
+Test application on different ports:
+curl http://localhost:8080/test-app/
+curl http://localhost:8380/test-app/
+Conclusion
+In this lab, you have successfully:
+
+• Configured JBoss EAP domain mode by editing domain.xml to define custom profiles, server groups, and socket binding groups • Set up a domain controller that can manage multiple server instances across the domain • Created custom server profiles optimized for different application types (web applications) • Defined socket binding groups to manage network configuration and port assignments • Configured server groups that logically group servers with similar configurations •
