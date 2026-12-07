@@ -1,0 +1,197 @@
+Lab 4: Managing Server Groups
+Objectives
+By the end of this lab, students will be able to:
+
+• Understand the concept of server groups in JBoss EAP domain mode • Modify the domain.xml configuration file to create multiple server groups • Assign profiles to server groups and configure JVM settings • Verify server group configurations and functionality • Troubleshoot common server group configuration issues
+
+Prerequisites
+Before starting this lab, students should have:
+
+• Basic understanding of JBoss EAP architecture and domain mode concepts • Familiarity with XML configuration files • Knowledge of Linux command-line operations • Understanding of JVM concepts and parameters • Completion of previous JBoss EAP labs or equivalent experience
+
+Lab Environment
+Ready-to-Use Cloud Machines: Al Nafi provides Linux-based cloud machines with JBoss EAP pre-installed. Simply click Start Lab to access your environment - no need to build your own VM or install software.
+
+Your lab environment includes: • Red Hat Enterprise Linux 8 or CentOS 8 • JBoss EAP 7.4 installed in /opt/jboss-eap • Domain controller and host controller configured • Administrative user credentials provided
+
+Task 1: Understanding Server Groups and Initial Setup
+Subtask 1.1: Access the Lab Environment
+Click Start Lab to access your cloud machine
+Open a terminal window
+Switch to the JBoss EAP user:
+sudo su - jboss
+Navigate to the JBoss EAP directory:
+cd /opt/jboss-eap
+Verify the current directory structure:
+ls -la
+Subtask 1.2: Start the Domain Controller
+Start the domain controller in the background:
+./bin/domain.sh &
+Wait for the domain controller to start completely (approximately 30-60 seconds)
+
+Verify the domain is running:
+
+./bin/jboss-cli.sh --connect --command=":read-attribute(name=server-state)"
+Expected output should show "result" => "running"
+
+Subtask 1.3: Examine Current Server Groups
+Connect to the CLI and list existing server groups:
+./bin/jboss-cli.sh --connect
+In the CLI, execute:
+/server-group=*:read-resource
+Exit the CLI for now:
+quit
+Task 2: Modify domain.xml to Create Multiple Server Groups
+Subtask 2.1: Backup the Current Configuration
+Create a backup of the domain.xml file:
+cp domain/configuration/domain.xml domain/configuration/domain.xml.backup
+Verify the backup was created:
+ls -la domain/configuration/domain.xml*
+Subtask 2.2: Create New Server Groups Using CLI
+Connect to the JBoss CLI:
+./bin/jboss-cli.sh --connect
+Create a new server group for web applications:
+/server-group=web-servers:add(profile=full,socket-binding-group=full-sockets)
+Create a server group for messaging applications:
+/server-group=messaging-servers:add(profile=full-ha,socket-binding-group=full-ha-sockets)
+Create a server group for development environment:
+/server-group=dev-servers:add(profile=default,socket-binding-group=standard-sockets)
+Verify the server groups were created:
+/server-group=*:read-resource(attributes-only=true)
+Subtask 2.3: Examine the Updated domain.xml
+Exit the CLI:
+quit
+View the server groups section in domain.xml:
+grep -A 5 -B 2 "server-group" domain/configuration/domain.xml
+Task 3: Assign Profiles to Server Groups and Define JVM Settings
+Subtask 3.1: Configure JVM Settings for Web Servers
+Reconnect to the CLI:
+./bin/jboss-cli.sh --connect
+Set heap size for web-servers group:
+/server-group=web-servers/jvm=default:add(heap-size=512m,max-heap-size=1024m)
+Add JVM options for web servers:
+/server-group=web-servers/jvm=default:write-attribute(name=jvm-options,value=["-server","-XX:+UseG1GC","-Djboss.modules.system.pkgs=org.jboss.byteman"])
+Subtask 3.2: Configure JVM Settings for Messaging Servers
+Set heap size for messaging-servers group:
+/server-group=messaging-servers/jvm=default:add(heap-size=1024m,max-heap-size=2048m)
+Add specific JVM options for messaging:
+/server-group=messaging-servers/jvm=default:write-attribute(name=jvm-options,value=["-server","-XX:+UseG1GC","-XX:+UseStringDeduplication","-Djboss.modules.system.pkgs=org.jboss.byteman"])
+Subtask 3.3: Configure JVM Settings for Development Servers
+Set smaller heap size for development:
+/server-group=dev-servers/jvm=default:add(heap-size=256m,max-heap-size=512m)
+Add development-friendly JVM options:
+/server-group=dev-servers/jvm=default:write-attribute(name=jvm-options,value=["-server","-XX:+UseG1GC","-Xdebug","-Xrunjdwp:transport=dt_socket,address=8787,server=y,suspend=n"])
+Subtask 3.4: Configure System Properties
+Add system properties to web-servers group:
+/server-group=web-servers/system-property=app.environment:add(value=production)
+/server-group=web-servers/system-property=log.level:add(value=INFO)
+Add system properties to messaging-servers group:
+/server-group=messaging-servers/system-property=app.environment:add(value=production)
+/server-group=messaging-servers/system-property=messaging.threads:add(value=20)
+Add system properties to dev-servers group:
+/server-group=dev-servers/system-property=app.environment:add(value=development)
+/server-group=dev-servers/system-property=log.level:add(value=DEBUG)
+Task 4: Verify the Server Groups
+Subtask 4.1: Review Server Group Configurations
+Display complete configuration for web-servers:
+/server-group=web-servers:read-resource(recursive=true)
+Display JVM configuration for messaging-servers:
+/server-group=messaging-servers/jvm=default:read-resource
+List all system properties for dev-servers:
+/server-group=dev-servers/system-property=*:read-resource
+Subtask 4.2: Create Server Instances
+Create a server instance in the web-servers group:
+/host=master/server-config=web-server-1:add(group=web-servers,socket-binding-port-offset=100)
+Create a server instance in the messaging-servers group:
+/host=master/server-config=messaging-server-1:add(group=messaging-servers,socket-binding-port-offset=200)
+Create a server instance in the dev-servers group:
+/host=master/server-config=dev-server-1:add(group=dev-servers,socket-binding-port-offset=300)
+Subtask 4.3: Start and Verify Server Instances
+Start the web server instance:
+/host=master/server-config=web-server-1:start
+Check the status:
+/host=master/server=web-server-1:read-attribute(name=server-state)
+Start the messaging server instance:
+/host=master/server-config=messaging-server-1:start
+Start the development server instance:
+/host=master/server-config=dev-server-1:start
+Verify all servers are running:
+/host=master/server=*:read-attribute(name=server-state)
+Subtask 4.4: Test Server Group Functionality
+Deploy a test application to the web-servers group:
+deploy /opt/jboss-eap/standalone/deployments/examples/jboss-helloworld.war --server-groups=web-servers
+Note: If the example WAR file is not available, you can skip this step or create a simple test deployment.
+
+Verify deployment status:
+deployment-info --server-group=web-servers
+Check system properties on running servers:
+/host=master/server=web-server-1/system-property=*:read-resource
+Subtask 4.5: Monitor Server Group Resources
+Check memory usage for web-server-1:
+/host=master/server=web-server-1/core-service=platform-mbean/type=memory:read-attribute(name=heap-memory-usage)
+View server group summary:
+/server-group=*:read-children-names(child-type=deployment)
+Exit the CLI:
+quit
+Troubleshooting Common Issues
+Issue 1: Server Group Creation Fails
+Problem: Error when creating server groups Solution:
+
+Ensure the domain controller is running
+Verify the profile and socket-binding-group exist
+Check for typos in the command
+Issue 2: JVM Settings Not Applied
+Problem: JVM settings don't take effect Solution:
+
+Restart the server instances after JVM changes
+Verify the JVM configuration syntax
+Check server logs for errors
+Issue 3: Server Instance Won't Start
+Problem: Server instances fail to start Solution:
+
+Check port conflicts (socket-binding-port-offset)
+Verify sufficient system resources
+Review server logs in domain/servers/[server-name]/log/
+Issue 4: Profile Assignment Problems
+Problem: Cannot assign profile to server group Solution:
+
+Ensure the profile exists in domain.xml
+Verify profile compatibility with intended use
+Check for profile dependencies
+Verification Commands
+Use these commands to verify your lab completion:
+
+# Check all server groups
+./bin/jboss-cli.sh --connect --command="/server-group=*:read-resource(attributes-only=true)"
+
+# Verify JVM settings
+./bin/jboss-cli.sh --connect --command="/server-group=web-servers/jvm=default:read-resource"
+
+# Check running servers
+./bin/jboss-cli.sh --connect --command="/host=master/server=*:read-attribute(name=server-state)"
+
+# List system properties
+./bin/jboss-cli.sh --connect --command="/server-group=web-servers/system-property=*:read-resource"
+Conclusion
+In this lab, you have successfully:
+
+• Created multiple server groups with different profiles and configurations, demonstrating how to organize servers based on their intended use (web, messaging, development)
+
+• Configured JVM settings specific to each server group's requirements, including heap sizes, garbage collection options, and debugging parameters
+
+• Assigned profiles and socket binding groups to server groups, showing how to match server capabilities with application needs
+
+• Implemented system properties at the server group level, enabling environment-specific configurations
+
+• Created and started server instances within different server groups, proving the practical application of your configurations
+
+• Verified configurations using CLI commands and monitoring tools, ensuring your setup works correctly
+
+Why This Matters: Server groups are fundamental to managing JBoss EAP in domain mode effectively. They allow you to:
+
+Standardize configurations across multiple servers with similar roles
+Simplify management by applying changes to groups rather than individual servers
+Optimize resource usage by tailoring JVM settings to specific application types
+Maintain consistency across development, testing, and production environments
+This knowledge is essential for the Red Hat JBoss Application Administration I certification and real-world enterprise application server management. You can now confidently create, configure, and manage server groups to meet various organizational and application requirements.
+
