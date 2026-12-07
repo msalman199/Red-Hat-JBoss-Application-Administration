@@ -1,0 +1,272 @@
+Lab 7: Securing the Domain Management Interface
+Objectives
+By the end of this lab, students will be able to:
+
+• Configure SSL/TLS encryption for secure JBoss EAP domain management communications • Generate and install SSL certificates for domain controllers and host controllers • Secure domain.xml and host.xml configurations to enforce encrypted traffic • Understand the importance of securing management interfaces in production environments • Troubleshoot common SSL/TLS configuration issues in JBoss EAP domains
+
+Prerequisites
+Before starting this lab, students should have:
+
+• Basic understanding of JBoss EAP domain mode architecture • Familiarity with XML configuration files • Knowledge of SSL/TLS concepts and certificate management • Experience with Linux command line operations • Completion of previous JBoss EAP administration labs
+
+Lab Environment
+Ready-to-Use Cloud Machines: Al Nafi provides pre-configured Linux-based cloud machines with JBoss EAP already installed. Simply click Start Lab to access your environment - no need to build your own VM or install software.
+
+Your lab environment includes: • CentOS/RHEL 8 Linux system • JBoss EAP 7.4 installed in /opt/jboss-eap • OpenJDK 11 configured • Domain controller and host controller setup • Required tools: keytool, openssl
+
+Task 1: Configure SSL/TLS for Secure Management Communications
+Subtask 1.1: Understanding Current Management Interface Configuration
+First, let's examine the current management interface configuration to understand what we're securing.
+
+Navigate to the JBoss EAP directory:
+cd /opt/jboss-eap
+Examine the current domain configuration:
+cat domain/configuration/domain.xml | grep -A 10 -B 5 "management-interfaces"
+Check the host configuration:
+cat domain/configuration/host.xml | grep -A 10 -B 5 "management-interfaces"
+Start the domain controller (if not already running):
+./bin/domain.sh &
+Verify current management interface accessibility:
+curl -v http://localhost:9990/management
+Expected Output: You should see an HTTP connection without encryption.
+
+Subtask 1.2: Planning SSL/TLS Implementation
+Before implementing SSL/TLS, we need to plan our certificate strategy:
+
+Create a working directory for certificates:
+mkdir -p /opt/jboss-eap/ssl-config
+cd /opt/jboss-eap/ssl-config
+Document the current setup:
+echo "Current Management Interfaces:" > ssl-plan.txt
+echo "Domain Controller: localhost:9990 (HTTP)" >> ssl-plan.txt
+echo "Host Controller: localhost:9999 (HTTP)" >> ssl-plan.txt
+echo "Target: Enable HTTPS with self-signed certificates" >> ssl-plan.txt
+Task 2: Create and Install SSL Certificates
+Subtask 2.1: Generate SSL Certificates Using Keytool
+We'll create self-signed certificates for our domain management interfaces.
+
+Generate a keystore for the domain controller:
+keytool -genkeypair \
+  -alias domain-controller \
+  -keyalg RSA \
+  -keysize 2048 \
+  -validity 365 \
+  -keystore domain-controller.keystore \
+  -storepass changeit \
+  -keypass changeit \
+  -dname "CN=localhost,OU=IT,O=AlNafi,L=City,ST=State,C=US"
+Generate a keystore for the host controller:
+keytool -genkeypair \
+  -alias host-controller \
+  -keyalg RSA \
+  -keysize 2048 \
+  -validity 365 \
+  -keystore host-controller.keystore \
+  -storepass changeit \
+  -keypass changeit \
+  -dname "CN=localhost,OU=IT,O=AlNafi,L=City,ST=State,C=US"
+Verify the keystores were created:
+ls -la *.keystore
+keytool -list -keystore domain-controller.keystore -storepass changeit
+Subtask 2.2: Export and Import Certificates for Trust
+For secure communication between domain and host controllers, we need to establish trust.
+
+Export the domain controller certificate:
+keytool -export \
+  -alias domain-controller \
+  -keystore domain-controller.keystore \
+  -storepass changeit \
+  -file domain-controller.crt
+Export the host controller certificate:
+keytool -export \
+  -alias host-controller \
+  -keystore host-controller.keystore \
+  -storepass changeit \
+  -file host-controller.crt
+Create a truststore and import certificates:
+keytool -import \
+  -alias domain-controller \
+  -file domain-controller.crt \
+  -keystore management.truststore \
+  -storepass changeit \
+  -noprompt
+
+keytool -import \
+  -alias host-controller \
+  -file host-controller.crt \
+  -keystore management.truststore \
+  -storepass changeit \
+  -noprompt
+Verify the truststore contents:
+keytool -list -keystore management.truststore -storepass changeit
+Subtask 2.3: Copy Certificates to JBoss Configuration Directory
+Create a security directory in the domain configuration:
+mkdir -p /opt/jboss-eap/domain/configuration/security
+Copy keystores and truststore to the configuration directory:
+cp *.keystore *.truststore /opt/jboss-eap/domain/configuration/security/
+cp *.crt /opt/jboss-eap/domain/configuration/security/
+Set appropriate permissions:
+chmod 600 /opt/jboss-eap/domain/configuration/security/*
+chown -R jboss:jboss /opt/jboss-eap/domain/configuration/security/
+Task 3: Secure the domain.xml and host.xml Configurations for Encrypted Traffic
+Subtask 3.1: Configure SSL Context in domain.xml
+Stop the domain controller:
+pkill -f "domain.sh"
+sleep 5
+Backup the original domain.xml:
+cp /opt/jboss-eap/domain/configuration/domain.xml /opt/jboss-eap/domain/configuration/domain.xml.backup
+Edit the domain.xml to add SSL context:
+cd /opt/jboss-eap/domain/configuration
+Create a script to add the SSL configuration:
+
+cat > add-ssl-context.sh << 'EOF'
+#!/bin/bash
+
+# Add key-store configuration
+sed -i '/<security-realms>/a\
+        <security-realm name="ManagementRealm">\
+            <server-identities>\
+                <ssl>\
+                    <keystore path="security/domain-controller.keystore" relative-to="jboss.domain.config.dir" keystore-password="changeit" alias="domain-controller" key-password="changeit"/>\
+                </ssl>\
+            </server-identities>\
+            <authentication>\
+                <truststore path="security/management.truststore" relative-to="jboss.domain.config.dir" keystore-password="changeit"/>\
+            </authentication>\
+        </security-realm>' domain.xml
+
+# Update management interface to use HTTPS
+sed -i 's/<http-interface security-realm="ManagementRealm"/<https-interface security-realm="ManagementRealm"/' domain.xml
+sed -i 's/http-interface>/https-interface>/' domain.xml
+
+EOF
+
+chmod +x add-ssl-context.sh
+./add-ssl-context.sh
+Verify the SSL configuration was added:
+grep -A 15 "security-realm.*ManagementRealm" domain.xml
+Subtask 3.2: Configure SSL in host.xml
+Backup the original host.xml:
+cp host.xml host.xml.backup
+Create a script to configure SSL in host.xml:
+cat > configure-host-ssl.sh << 'EOF'
+#!/bin/bash
+
+# Add SSL configuration to host.xml
+sed -i '/<security-realms>/a\
+        <security-realm name="HostControllerRealm">\
+            <server-identities>\
+                <ssl>\
+                    <keystore path="security/host-controller.keystore" relative-to="jboss.domain.config.dir" keystore-password="changeit" alias="host-controller" key-password="changeit"/>\
+                </ssl>\
+            </server-identities>\
+            <authentication>\
+                <truststore path="security/management.truststore" relative-to="jboss.domain.config.dir" keystore-password="changeit"/>\
+            </authentication>\
+        </security-realm>' host.xml
+
+# Update management interface to use HTTPS
+sed -i 's/<http-interface security-realm="ManagementRealm"/<https-interface security-realm="HostControllerRealm"/' host.xml
+sed -i 's/http-interface>/https-interface>/' host.xml
+
+# Update domain controller connection to use HTTPS
+sed -i 's/protocol="http-remoting"/protocol="https-remoting"/' host.xml
+
+EOF
+
+chmod +x configure-host-ssl.sh
+./configure-host-ssl.sh
+Verify the host SSL configuration:
+grep -A 15 "security-realm.*HostControllerRealm" host.xml
+Subtask 3.3: Update Management Interface Ports
+Configure HTTPS ports in domain.xml:
+sed -i 's/port="${jboss.management.http.port:9990}"/port="${jboss.management.https.port:9993}"/' domain.xml
+Configure HTTPS ports in host.xml:
+sed -i 's/port="${jboss.management.http.port:9990}"/port="${jboss.management.https.port:9993}"/' host.xml
+sed -i 's/port="9990"/port="9993"/' host.xml
+Verify port configurations:
+grep -n "9993\|https" domain.xml host.xml
+Subtask 3.4: Test the SSL Configuration
+Start the domain controller with SSL enabled:
+cd /opt/jboss-eap
+./bin/domain.sh &
+Wait for startup and check the logs:
+sleep 30
+tail -n 50 domain/log/host-controller.log | grep -i ssl
+Test HTTPS connectivity:
+curl -k -v https://localhost:9993/management
+Expected Output: You should see SSL/TLS handshake information and a successful HTTPS connection.
+
+Verify HTTP is no longer accessible:
+curl -v http://localhost:9990/management
+Expected Output: Connection should fail or be refused.
+
+Subtask 3.5: Configure Management CLI for SSL
+Test CLI connection with SSL:
+./bin/jboss-cli.sh --connect --controller=https-remoting://localhost:9993
+If connection fails, configure CLI properties:
+cat > ~/.jboss-cli.properties << 'EOF'
+controller.default.protocol=https-remoting
+controller.default.host=localhost
+controller.default.port=9993
+javax.net.ssl.trustStore=/opt/jboss-eap/domain/configuration/security/management.truststore
+javax.net.ssl.trustStorePassword=changeit
+EOF
+Test CLI connection again:
+./bin/jboss-cli.sh --connect
+Verify SSL is working by checking the interface configuration:
+./bin/jboss-cli.sh --connect --command="/core-service=management/management-interface=http-interface:read-resource"
+Troubleshooting Common Issues
+Issue 1: Certificate Trust Problems
+If you encounter certificate trust issues:
+
+# Add the certificate to Java's default truststore
+keytool -import \
+  -alias jboss-domain \
+  -file /opt/jboss-eap/ssl-config/domain-controller.crt \
+  -keystore $JAVA_HOME/lib/security/cacerts \
+  -storepass changeit \
+  -noprompt
+Issue 2: Port Conflicts
+If ports are already in use:
+
+# Check what's using the ports
+netstat -tulpn | grep -E "9990|9993|9999"
+
+# Kill conflicting processes if necessary
+pkill -f java
+Issue 3: Permission Issues
+If you encounter permission problems:
+
+# Fix ownership and permissions
+chown -R jboss:jboss /opt/jboss-eap/domain/
+chmod -R 755 /opt/jboss-eap/domain/configuration/
+chmod 600 /opt/jboss-eap/domain/configuration/security/*
+Verification and Testing
+Final Verification Steps
+Check that all management interfaces are using HTTPS:
+netstat -tulpn | grep java | grep 9993
+Verify SSL certificate details:
+openssl s_client -connect localhost:9993 -servername localhost < /dev/null 2>/dev/null | openssl x509 -text -noout | grep -A 5 "Subject:"
+Test management operations over SSL:
+./bin/jboss-cli.sh --connect --command=":read-attribute(name=server-state)"
+Check security realm configuration:
+./bin/jboss-cli.sh --connect --command="/core-service=management/security-realm=ManagementRealm:read-resource(recursive=true)"
+Conclusion
+In this lab, you have successfully:
+
+• Configured SSL/TLS encryption for JBoss EAP domain management interfaces, ensuring that all administrative communications are encrypted and secure
+
+• Generated and installed SSL certificates using Java's keytool utility, creating both keystores for server identity and truststores for certificate validation
+
+• Secured domain.xml and host.xml configurations by implementing HTTPS-based management interfaces and establishing encrypted communication channels between domain and host controllers
+
+• Implemented security best practices by replacing default HTTP management interfaces with encrypted HTTPS alternatives, significantly improving the security posture of your JBoss EAP domain
+
+Why This Matters: Securing management interfaces is critical in production environments because these interfaces provide administrative access to your application server. Without encryption, management credentials and configuration data could be intercepted by malicious actors. The SSL/TLS implementation you've configured ensures that:
+
+Administrative credentials are transmitted securely
+Management commands and responses are encrypted
+The integrity of management communications is maintained
+Your JBoss EAP domain meets enterprise security standards
+This knowledge is essential for the Red Hat JBoss Application Administration I certification and real-world enterprise deployments where security is paramount. You now have the skills to implement and maintain secure management interfaces in production JBoss EAP environments.
