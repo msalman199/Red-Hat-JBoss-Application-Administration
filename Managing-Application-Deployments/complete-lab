@@ -1,0 +1,405 @@
+Lab 10: Managing Application Deployments
+Objectives
+By the end of this lab, students will be able to:
+
+• Understand the concepts of rolling updates and application lifecycle management in JBoss EAP • Perform rolling updates of deployed applications across a domain configuration • Safely undeploy applications from JBoss EAP servers • Verify deployment status and changes across domain controllers and server groups • Monitor application deployment processes and troubleshoot common issues • Implement best practices for application deployment management in enterprise environments
+
+Prerequisites
+Before starting this lab, students should have:
+
+• Basic understanding of JBoss EAP architecture and domain mode concepts • Familiarity with command-line interface operations • Knowledge of Java web applications and WAR file structure • Understanding of server groups and domain controller concepts • Completion of previous JBoss EAP administration labs or equivalent experience
+
+Lab Environment Setup
+Ready-to-Use Cloud Machines: Al Nafi provides pre-configured Linux-based cloud machines with JBoss EAP already installed and configured in domain mode. Simply click Start Lab to access your environment - no need to build your own VM or install software.
+
+Your lab environment includes: • JBoss EAP 7.4 configured in domain mode • Domain controller and host controller setup • Multiple server groups pre-configured • Sample applications ready for deployment • All necessary tools and utilities pre-installed
+
+Task 1: Perform Rolling Updates of Deployed Applications
+Subtask 1.1: Verify Current Environment and Prepare Applications
+Step 1: Access your lab environment and connect to the JBoss EAP domain controller.
+
+# Navigate to JBoss EAP installation directory
+cd /opt/jboss-eap-7.4
+
+# Start the domain controller if not already running
+./bin/domain.sh &
+
+# Wait for startup to complete (approximately 30-60 seconds)
+sleep 60
+Step 2: Connect to the management CLI to examine current deployment status.
+
+# Connect to the management CLI
+./bin/jboss-cli.sh --connect --controller=localhost:9990
+Step 3: Examine the current domain configuration and server groups.
+
+# List all server groups
+/server-group=*:read-resource
+
+# Check current deployments across all server groups
+deployment-info
+
+# List specific server group configurations
+/server-group=main-server-group:read-resource(recursive=true)
+/server-group=other-server-group:read-resource(recursive=true)
+Subtask 1.2: Deploy Initial Application Version
+Step 1: Create a sample web application for testing rolling updates.
+
+# Exit CLI temporarily to create test application
+exit
+
+# Create application directory structure
+mkdir -p /tmp/sample-app-v1/WEB-INF
+mkdir -p /tmp/sample-app-v2/WEB-INF
+
+# Create version 1 of the application
+cat > /tmp/sample-app-v1/index.jsp << 'EOF'
+<%@ page contentType="text/html;charset=UTF-8" language="java" %>
+<html>
+<head>
+    <title>Sample Application - Version 1.0</title>
+    <style>
+        body { font-family: Arial, sans-serif; background-color: #f0f8ff; }
+        .container { max-width: 600px; margin: 50px auto; padding: 20px; }
+        .version { color: #2e8b57; font-size: 24px; font-weight: bold; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>Welcome to Sample Application</h1>
+        <p class="version">Version: 1.0</p>
+        <p>Deployment Time: <%= new java.util.Date() %></p>
+        <p>Server Info: <%= request.getServerName() %>:<%= request.getServerPort() %></p>
+    </div>
+</body>
+</html>
+EOF
+
+# Create web.xml for version 1
+cat > /tmp/sample-app-v1/WEB-INF/web.xml << 'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<web-app xmlns="http://java.sun.com/xml/ns/javaee"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://java.sun.com/xml/ns/javaee
+         http://java.sun.com/xml/ns/javaee/web-app_3_0.xsd"
+         version="3.0">
+    <display-name>Sample Application v1.0</display-name>
+    <welcome-file-list>
+        <welcome-file>index.jsp</welcome-file>
+    </welcome-file-list>
+</web-app>
+EOF
+
+# Create version 2 of the application (updated version)
+cat > /tmp/sample-app-v2/index.jsp << 'EOF'
+<%@ page contentType="text/html;charset=UTF-8" language="java" %>
+<html>
+<head>
+    <title>Sample Application - Version 2.0</title>
+    <style>
+        body { font-family: Arial, sans-serif; background-color: #fff8dc; }
+        .container { max-width: 600px; margin: 50px auto; padding: 20px; }
+        .version { color: #dc143c; font-size: 24px; font-weight: bold; }
+        .new-feature { background-color: #ffffe0; padding: 10px; border-left: 4px solid #ffd700; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>Welcome to Sample Application</h1>
+        <p class="version">Version: 2.0 - UPDATED!</p>
+        <div class="new-feature">
+            <h3>New Features in v2.0:</h3>
+            <ul>
+                <li>Enhanced user interface</li>
+                <li>Improved performance</li>
+                <li>New styling and layout</li>
+            </ul>
+        </div>
+        <p>Deployment Time: <%= new java.util.Date() %></p>
+        <p>Server Info: <%= request.getServerName() %>:<%= request.getServerPort() %></p>
+    </div>
+</body>
+</html>
+EOF
+
+# Create web.xml for version 2
+cat > /tmp/sample-app-v2/WEB-INF/web.xml << 'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<web-app xmlns="http://java.sun.com/xml/ns/javaee"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://java.sun.com/xml/ns/javaee
+         http://java.sun.com/xml/ns/javaee/web-app_3_0.xsd"
+         version="3.0">
+    <display-name>Sample Application v2.0</display-name>
+    <welcome-file-list>
+        <welcome-file>index.jsp</welcome-file>
+    </welcome-file-list>
+</web-app>
+EOF
+Step 2: Package the applications into WAR files.
+
+# Create WAR files for both versions
+cd /tmp/sample-app-v1
+jar -cvf ../sample-app-v1.war *
+
+cd /tmp/sample-app-v2
+jar -cvf ../sample-app-v2.war *
+
+# Verify WAR files were created
+ls -la /tmp/*.war
+Step 3: Deploy the initial version to the domain.
+
+# Return to JBoss EAP directory and reconnect to CLI
+cd /opt/jboss-eap-7.4
+./bin/jboss-cli.sh --connect --controller=localhost:9990
+# Deploy version 1 to the domain content repository
+deploy /tmp/sample-app-v1.war --name=sample-app.war
+
+# Assign the deployment to server groups
+/server-group=main-server-group/deployment=sample-app.war:add(enabled=true)
+/server-group=other-server-group/deployment=sample-app.war:add(enabled=true)
+
+# Verify deployment status
+deployment-info --name=sample-app.war
+Subtask 1.3: Perform Rolling Update
+Step 1: Prepare for rolling update by checking current application status.
+
+# Check current deployment status across all servers
+/server-group=main-server-group/deployment=sample-app.war:read-resource
+/server-group=other-server-group/deployment=sample-app.war:read-resource
+
+# Verify application is accessible (note the URLs for testing)
+echo "Application should be accessible at:"
+echo "http://localhost:8080/sample-app/"
+echo "http://localhost:8230/sample-app/"
+Step 2: Upload the new version to the content repository.
+
+# Upload version 2 to content repository with a different name
+deploy /tmp/sample-app-v2.war --name=sample-app-v2.war
+
+# Verify both versions are in content repository
+ls deployment
+Step 3: Perform rolling update on the first server group.
+
+# Start rolling update for main-server-group
+# First, disable the old version
+/server-group=main-server-group/deployment=sample-app.war:write-attribute(name=enabled,value=false)
+
+# Remove old deployment from server group
+/server-group=main-server-group/deployment=sample-app.war:remove
+
+# Add new version to server group
+/server-group=main-server-group/deployment=sample-app-v2.war:add(enabled=true,name=sample-app.war)
+
+# Verify the update on main-server-group
+deployment-info --server-group=main-server-group
+Step 4: Test the application during rolling update.
+
+# Exit CLI to test application
+exit
+
+# Test application accessibility (version 2 should be on main-server-group)
+curl -s http://localhost:8080/sample-app/ | grep -i "version"
+
+# Test other server group (should still show version 1)
+curl -s http://localhost:8230/sample-app/ | grep -i "version"
+
+# Reconnect to CLI
+./bin/jboss-cli.sh --connect --controller=localhost:9990
+Step 5: Complete rolling update on remaining server groups.
+
+# Update other-server-group
+/server-group=other-server-group/deployment=sample-app.war:write-attribute(name=enabled,value=false)
+/server-group=other-server-group/deployment=sample-app.war:remove
+/server-group=other-server-group/deployment=sample-app-v2.war:add(enabled=true,name=sample-app.war)
+
+# Verify all server groups are updated
+deployment-info
+Step 6: Clean up old version from content repository.
+
+# Remove old version from content repository
+undeploy sample-app-v2.war --keep-content=false
+
+# Verify final deployment status
+deployment-info
+ls deployment
+Task 2: Undeploy Application and Verify Changes
+Subtask 2.1: Prepare for Application Undeployment
+Step 1: Document current deployment state before undeployment.
+
+# Create a deployment report
+echo "=== Pre-Undeployment Status ===" > /tmp/deployment-report.txt
+echo "Date: $(date)" >> /tmp/deployment-report.txt
+echo "" >> /tmp/deployment-report.txt
+
+# Capture current deployment information
+deployment-info >> /tmp/deployment-report.txt
+
+# Check server group assignments
+echo "" >> /tmp/deployment-report.txt
+echo "=== Server Group Assignments ===" >> /tmp/deployment-report.txt
+/server-group=main-server-group:read-children-names(child-type=deployment) >> /tmp/deployment-report.txt
+/server-group=other-server-group:read-children-names(child-type=deployment) >> /tmp/deployment-report.txt
+Step 2: Test application accessibility before undeployment.
+
+# Exit CLI to test application
+exit
+
+# Test application on both server groups
+echo "Testing application before undeployment:"
+echo "Main server group response:"
+curl -s -w "\nHTTP Status: %{http_code}\n" http://localhost:8080/sample-app/ | head -5
+
+echo "Other server group response:"
+curl -s -w "\nHTTP Status: %{http_code}\n" http://localhost:8230/sample-app/ | head -5
+
+# Reconnect to CLI
+./bin/jboss-cli.sh --connect --controller=localhost:9990
+Subtask 2.2: Perform Graceful Application Undeployment
+Step 1: Undeploy from specific server group first.
+
+# Undeploy from main-server-group only
+/server-group=main-server-group/deployment=sample-app.war:remove
+
+# Verify partial undeployment
+deployment-info
+echo "Application should still be available on other-server-group"
+Step 2: Test partial undeployment.
+
+# Exit CLI to test
+exit
+
+echo "Testing after partial undeployment:"
+echo "Main server group (should return 404):"
+curl -s -w "\nHTTP Status: %{http_code}\n" http://localhost:8080/sample-app/ 2>/dev/null || echo "Connection failed - expected"
+
+echo "Other server group (should still work):"
+curl -s -w "\nHTTP Status: %{http_code}\n" http://localhost:8230/sample-app/ | head -3
+
+# Reconnect to CLI
+./bin/jboss-cli.sh --connect --controller=localhost:9990
+Step 3: Complete application undeployment.
+
+# Remove from remaining server group
+/server-group=other-server-group/deployment=sample-app.war:remove
+
+# Remove from content repository completely
+undeploy sample-app.war --all-relevant-server-groups
+
+# Verify complete removal
+deployment-info
+ls deployment
+Subtask 2.3: Verify Complete Undeployment
+Step 1: Perform comprehensive verification tests.
+
+# Create post-undeployment report
+echo "" >> /tmp/deployment-report.txt
+echo "=== Post-Undeployment Status ===" >> /tmp/deployment-report.txt
+echo "Date: $(date)" >> /tmp/deployment-report.txt
+
+# Check deployment status
+deployment-info >> /tmp/deployment-report.txt
+
+# Check content repository
+echo "" >> /tmp/deployment-report.txt
+echo "=== Content Repository ===" >> /tmp/deployment-report.txt
+ls deployment >> /tmp/deployment-report.txt
+
+# Exit CLI for final testing
+exit
+Step 2: Verify application is no longer accessible.
+
+echo "=== Final Accessibility Test ==="
+echo "Testing main server group:"
+curl -s -w "\nHTTP Status: %{http_code}\n" http://localhost:8080/sample-app/ 2>/dev/null || echo "Application not accessible - SUCCESS"
+
+echo "Testing other server group:"
+curl -s -w "\nHTTP Status: %{http_code}\n" http://localhost:8230/sample-app/ 2>/dev/null || echo "Application not accessible - SUCCESS"
+
+# Display complete deployment report
+echo ""
+echo "=== Complete Deployment Report ==="
+cat /tmp/deployment-report.txt
+Step 3: Verify server logs for undeployment confirmation.
+
+# Check server logs for undeployment messages
+echo ""
+echo "=== Server Log Verification ==="
+echo "Checking for undeployment messages in server logs:"
+
+# Check domain controller log
+tail -20 /opt/jboss-eap-7.4/domain/log/host-controller.log | grep -i "undeploy\|removed" || echo "No recent undeployment messages in host controller log"
+
+# Check server logs if available
+if [ -d "/opt/jboss-eap-7.4/domain/servers" ]; then
+    find /opt/jboss-eap-7.4/domain/servers -name "server.log" -exec echo "Checking {}" \; -exec tail -10 {} \; -exec echo "---" \;
+fi
+Troubleshooting Common Issues
+Issue 1: Deployment Fails During Rolling Update
+Problem: Application fails to deploy during rolling update process.
+
+Solution:
+
+# Check deployment status and error messages
+deployment-info --name=your-app-name
+
+# Check server logs for detailed error information
+/subsystem=logging/log-file=server.log:read-log-file(lines=50)
+
+# Verify application file integrity
+ls -la /path/to/your/application.war
+
+# Redeploy with force option if necessary
+deploy /path/to/your/application.war --force
+Issue 2: Application Still Accessible After Undeployment
+Problem: Application remains accessible even after undeployment commands.
+
+Solution:
+
+# Check if deployment still exists in content repository
+ls deployment
+
+# Force removal from all server groups
+/deployment=your-app-name:remove
+
+# Clear any cached content
+:reload-servers
+
+# Verify complete removal
+deployment-info
+Issue 3: Server Group Assignment Issues
+Problem: Deployment not properly assigned to server groups.
+
+Solution:
+
+# List all server groups
+/server-group=*:read-resource
+
+# Check specific server group deployments
+/server-group=your-server-group:read-children-names(child-type=deployment)
+
+# Manually assign deployment to server group
+/server-group=your-server-group/deployment=your-app:add(enabled=true)
+Best Practices for Application Deployment Management
+Rolling Update Best Practices
+• Always test in staging environment first before performing rolling updates in production • Maintain backup copies of previous application versions for quick rollback • Monitor application health during rolling updates using health checks • Update one server group at a time to minimize service disruption • Verify each step before proceeding to the next server group
+
+Undeployment Best Practices
+• Document deployment state before making changes • Perform graceful shutdowns when possible to avoid disrupting active sessions • Clean up resources including content repository entries after undeployment • Verify complete removal through multiple testing methods • Monitor logs for any error messages or warnings during undeployment
+
+General Deployment Management
+• Use consistent naming conventions for applications and versions • Implement proper version control for application artifacts • Maintain deployment documentation including dependencies and configurations • Regular cleanup of unused deployments from content repository • Monitor resource usage during deployment operations
+
+Conclusion
+In this lab, you have successfully learned and practiced essential application deployment management skills in JBoss EAP domain mode. You accomplished the following key objectives:
+
+Rolling Updates: You performed a complete rolling update process, starting with deploying an initial application version, then seamlessly updating to a new version across multiple server groups while maintaining service availability. This process demonstrated how enterprise applications can be updated without service interruption.
+
+Application Undeployment: You safely removed applications from the domain environment, learning both partial and complete undeployment procedures. You verified the changes through multiple testing methods and confirmed complete removal from all server groups and the content repository.
+
+Verification and Monitoring: Throughout both tasks, you learned to verify deployment status, monitor application accessibility, and document changes for audit and troubleshooting purposes.
+
+Why This Matters: These skills are crucial for enterprise application administrators because they enable zero-downtime deployments and safe application lifecycle management. In production environments, the ability to update applications without service interruption and safely remove outdated applications is essential for maintaining business continuity and system security.
+
+The techniques you've learned in this lab form the foundation for advanced deployment strategies such as blue-green deployments, canary releases, and automated CI/CD pipeline integration. These skills directly support the Red Hat JBoss Application Administration I certification objectives and prepare you for real-world enterprise application management scenarios.
+
+Remember to always test deployment procedures in non-production environments first, maintain proper documentation of all changes, and follow your organization's change management processes when implementing these techniques in production systems.
