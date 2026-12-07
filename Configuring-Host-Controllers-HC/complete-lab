@@ -1,0 +1,258 @@
+Lab 3: Configuring Host Controllers (HC)
+Objectives
+By the end of this lab, students will be able to:
+
+• Understand the role and architecture of Host Controllers in JBoss EAP domain mode • Configure host controller connection settings in the host.xml configuration file • Establish secure connections between host controllers and domain controllers • Verify successful host controller registration and connectivity • Troubleshoot common host controller configuration issues • Implement best practices for host controller management in enterprise environments
+
+Prerequisites
+Before starting this lab, students should have:
+
+• Basic understanding of JBoss EAP architecture and domain mode concepts • Familiarity with XML configuration file structure • Knowledge of Linux command line operations • Understanding of network connectivity concepts (IP addresses, ports) • Completion of previous labs covering domain controller setup • Basic text editing skills using vi/vim or nano editors
+
+Lab Environment
+Ready-to-Use Cloud Machines: Al Nafi provides pre-configured Linux-based cloud machines with JBoss EAP already installed. Simply click Start Lab to access your environment - no need to build your own VM or install software.
+
+Your lab environment includes: • CentOS/RHEL 8 Linux system • JBoss EAP 7.4 installed in /opt/jboss-eap • Pre-configured domain controller running on the master node • Multiple host controller instances ready for configuration
+
+Task 1: Understanding Host Controller Architecture
+Subtask 1.1: Review Domain Mode Architecture
+Before configuring host controllers, let's understand the architecture:
+
+Access your lab environment by clicking the Start Lab button
+Open a terminal and navigate to the JBoss EAP directory:
+cd /opt/jboss-eap
+ls -la
+Examine the domain structure:
+ls -la domain/
+Review the key directories:
+configuration/ - Contains domain and host configuration files
+servers/ - Contains individual server instances
+tmp/ - Temporary files and locks
+Subtask 1.2: Identify Host Controller Components
+List the configuration files:
+ls -la domain/configuration/
+Key files you'll see:
+
+domain.xml - Domain-wide configuration (managed by domain controller)
+host.xml - Host-specific configuration
+host-master.xml - Master host controller configuration
+host-slave.xml - Slave host controller configuration template
+Task 2: Configuring Host Controller Connection Settings
+Subtask 2.1: Backup Original Configuration
+Always create backups before making changes:
+
+Create a backup directory:
+mkdir -p /opt/jboss-eap/domain/configuration/backup
+Backup the host configuration file:
+cp /opt/jboss-eap/domain/configuration/host.xml /opt/jboss-eap/domain/configuration/backup/host.xml.backup
+Verify the backup:
+ls -la /opt/jboss-eap/domain/configuration/backup/
+Subtask 2.2: Edit Host Configuration File
+Open the host.xml file for editing:
+vi /opt/jboss-eap/domain/configuration/host.xml
+Locate the host element (usually near the top of the file):
+<host xmlns="urn:jboss:domain:19.0" name="master">
+Find the domain-controller configuration section:
+<domain-controller>
+    <local/>
+</domain-controller>
+Subtask 2.3: Configure Remote Domain Controller Connection
+For a slave host controller connecting to a remote domain controller:
+
+Replace the local domain controller configuration with remote settings:
+<domain-controller>
+    <remote security-realm="ManagementRealm" username="admin">
+        <discovery-options>
+            <static-discovery name="primary" protocol="remote" host="192.168.1.100" port="9990"/>
+        </discovery-options>
+    </remote>
+</domain-controller>
+Key Configuration Parameters:
+
+host - IP address or hostname of the domain controller
+port - Management port (default 9990)
+username - Management user for authentication
+security-realm - Security realm for authentication
+Subtask 2.4: Configure Host Controller Name and Identity
+Set a unique host name in the host element:
+<host xmlns="urn:jboss:domain:19.0" name="host-controller-01">
+Configure the management interface:
+<management>
+    <security-realms>
+        <security-realm name="ManagementRealm">
+            <server-identities>
+                <secret value="YWRtaW4xMjM="/>
+            </server-identities>
+            <authentication>
+                <local default-user="$local" skip-group-loading="true"/>
+                <properties path="mgmt-users.properties" relative-to="jboss.domain.config.dir"/>
+            </authentication>
+        </security-realm>
+    </security-realms>
+    <management-interfaces>
+        <native-interface security-realm="ManagementRealm">
+            <socket-binding native="management-native"/>
+        </native-interface>
+        <http-interface security-realm="ManagementRealm">
+            <http-upgrade enabled="true"/>
+            <socket-binding http="management-http"/>
+        </http-interface>
+    </management-interfaces>
+</management>
+Subtask 2.5: Configure Server Groups and Servers
+Define servers managed by this host controller:
+<servers>
+    <server name="server-one" group="main-server-group">
+        <socket-bindings port-offset="0"/>
+    </server>
+    <server name="server-two" group="main-server-group" auto-start="false">
+        <socket-bindings port-offset="150"/>
+    </server>
+</servers>
+Save the configuration file:
+In vi: Press Esc, type :wq, press Enter
+In nano: Press Ctrl+X, then Y, then Enter
+Task 3: Starting Host Controllers and Verifying Connections
+Subtask 3.1: Prepare the Environment
+Ensure the domain controller is running (if not already started):
+/opt/jboss-eap/bin/domain.sh --host-config=host-master.xml &
+Wait for the domain controller to start (check the logs):
+tail -f /opt/jboss-eap/domain/log/host-controller.log
+Look for messages indicating successful startup:
+
+INFO  [org.jboss.as.controller] (Controller Boot Thread) WFLYCTL0025: JBoss EAP 7.4.0.GA (WildFly Core 15.0.1.Final-redhat-00001) started
+Subtask 3.2: Start the Host Controller
+Start the host controller with the modified configuration:
+/opt/jboss-eap/bin/domain.sh --host-config=host.xml -Djboss.bind.address.management=0.0.0.0 &
+Command Parameters Explained:
+
+--host-config=host.xml - Specifies the host configuration file
+-Djboss.bind.address.management=0.0.0.0 - Binds management interface to all addresses
+Monitor the startup process:
+tail -f /opt/jboss-eap/domain/log/host-controller.log
+Subtask 3.3: Verify Host Controller Registration
+Check for successful registration messages in the log:
+INFO  [org.jboss.as.host.controller] (Host Controller Service Threads - 1) WFLYHC0019: Registered remote slave host "host-controller-01"
+Verify connection status using the CLI:
+/opt/jboss-eap/bin/jboss-cli.sh --connect --controller=localhost:9990
+List registered hosts:
+[domain@localhost:9990 /] :read-children-names(child-type=host)
+{
+    "outcome" => "success",
+    "result" => [
+        "master",
+        "host-controller-01"
+    ]
+}
+Subtask 3.4: Verify Server Status
+Check server status on the host controller:
+[domain@localhost:9990 /] /host=host-controller-01:read-children-names(child-type=server)
+View detailed server information:
+[domain@localhost:9990 /] /host=host-controller-01/server=server-one:read-attribute(name=server-state)
+Start servers if needed:
+[domain@localhost:9990 /] /host=host-controller-01/server=server-one:start
+Task 4: Advanced Configuration and Troubleshooting
+Subtask 4.1: Configure SSL/TLS for Secure Communication
+Generate SSL certificates for secure communication:
+keytool -genkeypair -alias domain-controller -keyalg RSA -keysize 2048 -validity 365 -keystore domain-controller.keystore -storepass password123 -keypass password123 -dname "CN=domain-controller,OU=IT,O=Company,L=City,ST=State,C=US"
+Update the security realm in host.xml:
+<security-realm name="ManagementRealm">
+    <server-identities>
+        <ssl>
+            <keystore path="domain-controller.keystore" relative-to="jboss.domain.config.dir" keystore-password="password123"/>
+        </ssl>
+    </server-identities>
+</security-realm>
+Subtask 4.2: Common Troubleshooting Steps
+Check network connectivity:
+telnet 192.168.1.100 9990
+Verify firewall settings:
+firewall-cmd --list-ports
+firewall-cmd --add-port=9990/tcp --permanent
+firewall-cmd --reload
+Check authentication credentials:
+cat /opt/jboss-eap/domain/configuration/mgmt-users.properties
+Review detailed error logs:
+grep -i error /opt/jboss-eap/domain/log/host-controller.log
+Subtask 4.3: Performance Monitoring and Health Checks
+Monitor host controller performance:
+/opt/jboss-eap/bin/jboss-cli.sh --connect --controller=localhost:9990 --command="/host=host-controller-01:read-attribute(name=host-state)"
+Check memory usage:
+/opt/jboss-eap/bin/jboss-cli.sh --connect --controller=localhost:9990 --command="/host=host-controller-01/core-service=platform-mbean/type=memory:read-attribute(name=heap-memory-usage)"
+Verify server group membership:
+/opt/jboss-eap/bin/jboss-cli.sh --connect --controller=localhost:9990 --command="/server-group=main-server-group:read-children-names(child-type=server)"
+Verification and Testing
+Test 1: Connection Verification
+Verify host controller appears in domain management:
+/opt/jboss-eap/bin/jboss-cli.sh --connect --controller=localhost:9990 --command="ls /host"
+Expected output should show your host controller:
+host-controller-01
+master
+Test 2: Server Management
+Test server lifecycle management:
+# Stop a server
+/opt/jboss-eap/bin/jboss-cli.sh --connect --controller=localhost:9990 --command="/host=host-controller-01/server=server-one:stop"
+
+# Start a server
+/opt/jboss-eap/bin/jboss-cli.sh --connect --controller=localhost:9990 --command="/host=host-controller-01/server=server-one:start"
+Test 3: Configuration Synchronization
+Verify configuration synchronization:
+/opt/jboss-eap/bin/jboss-cli.sh --connect --controller=localhost:9990 --command="/host=host-controller-01:read-attribute(name=domain-controller)"
+Common Issues and Solutions
+Issue 1: Authentication Failures
+Problem: Host controller cannot authenticate with domain controller
+
+Solution:
+
+Verify management user exists:
+/opt/jboss-eap/bin/add-user.sh
+Check password encoding:
+echo -n 'admin123' | base64
+Issue 2: Network Connectivity Issues
+Problem: Cannot connect to domain controller
+
+Solution:
+
+Test network connectivity:
+ping 192.168.1.100
+telnet 192.168.1.100 9990
+Check firewall rules:
+iptables -L -n
+Issue 3: Port Conflicts
+Problem: Management ports already in use
+
+Solution:
+
+Check port usage:
+netstat -tulpn | grep 9990
+Modify socket bindings in host.xml:
+<socket-binding-group name="standard-sockets" default-interface="public">
+    <socket-binding name="management-http" interface="management" port="${jboss.management.http.port:9991}"/>
+</socket-binding-group>
+Best Practices
+Security Best Practices
+Use strong passwords for management users
+Enable SSL/TLS for production environments
+Restrict management interface binding to specific networks
+Regularly rotate authentication credentials
+Monitor access logs for unauthorized attempts
+Configuration Management
+Version control configuration files
+Document changes with comments in XML
+Test configurations in development environments first
+Maintain consistent naming conventions
+Regular backups of configuration files
+Performance Optimization
+Tune JVM parameters for host controllers:
+export JAVA_OPTS="-Xms512m -Xmx1024m -XX:MetaspaceSize=96m -XX:MaxMetaspaceSize=256m"
+Monitor resource usage regularly
+Optimize network settings for large deployments
+Use appropriate server group configurations
+Conclusion
+In this lab, you have successfully:
+
+• Configured host controller connection settings by editing the host.xml configuration file to establish communication with the domain controller • Implemented secure authentication between host controllers and domain controllers using management realms and user credentials • Started and verified host controller connections by monitoring logs and using CLI commands to confirm successful registration • Learned troubleshooting techniques for common host controller configuration issues including network connectivity, authentication, and port conflicts • Applied best practices for host controller management including security configurations, performance tuning, and configuration management
+
+Why This Matters: Host controllers are essential components in JBoss EAP domain mode deployments, enabling centralized management of multiple server instances across different physical or virtual machines. Proper configuration ensures reliable communication, secure authentication, and efficient resource management in enterprise environments. These skills are crucial for Red Hat JBoss Application Administration and real-world enterprise application server management.
+
+The knowledge gained in this lab provides the foundation for managing complex, distributed JBoss EAP environments and prepares you for advanced topics such as cluster configuration, load balancing, and high availability setups.
