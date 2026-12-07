@@ -1,0 +1,295 @@
+Lab 9: Deploying Applications to the Managed Domain
+Objectives
+By the end of this lab, students will be able to:
+
+• Deploy WAR and EAR files to a JBoss EAP managed domain using both command-line interface and web console • Assign deployments to specific server groups within the domain • Monitor deployment processes and verify deployment status across multiple servers • Understand the relationship between deployments, server groups, and managed servers • Troubleshoot common deployment issues in a domain environment
+
+Prerequisites
+Before starting this lab, students should have:
+
+• Basic understanding of Java EE applications (WAR/EAR files) • Familiarity with JBoss EAP domain mode concepts • Knowledge of server groups and host controllers • Basic Linux command-line skills • Understanding of web application deployment concepts
+
+Lab Environment
+Ready-to-Use Cloud Machines: Al Nafi provides pre-configured Linux-based cloud machines with JBoss EAP already installed and configured in domain mode. Simply click Start Lab to access your environment - no need to build your own VM or install software.
+
+Your lab environment includes: • JBoss EAP 7.4 configured in domain mode • Domain controller and host controller setup • Multiple server groups pre-configured • Sample applications for deployment testing • Web console access enabled
+
+Task 1: Prepare the Domain Environment
+Subtask 1.1: Verify Domain Status
+First, let's ensure our domain is running and check the current configuration.
+
+Connect to your lab machine and open a terminal
+
+Navigate to the JBoss EAP directory:
+
+cd /opt/jboss-eap-7.4
+Check if the domain is running:
+ps aux | grep domain
+If the domain is not running, start it:
+./bin/domain.sh &
+Wait for the domain to fully start (approximately 30-60 seconds)
+Subtask 1.2: Connect Using CLI
+Open the JBoss CLI:
+./bin/jboss-cli.sh --connect --controller=localhost:9990
+Verify connection and check domain status:
+:read-attribute(name=launch-type)
+List available server groups:
+/server-group=*:read-resource
+Check running servers:
+:read-children-names(child-type=server-group)
+Subtask 1.3: Access Web Console
+Open a web browser and navigate to:
+http://localhost:9990/console
+Login with default credentials:
+
+Username: admin
+Password: admin123
+Navigate to the Deployments section in the left sidebar
+
+Familiarize yourself with the interface - notice the server groups and deployment options
+
+Task 2: Deploy Applications Using JBoss CLI
+Subtask 2.1: Prepare Sample Applications
+Create a simple WAR file for testing. First, create a directory structure:
+mkdir -p /tmp/sample-app/WEB-INF
+Create a simple index.html:
+cat > /tmp/sample-app/index.html << 'EOF'
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Sample Application</title>
+</head>
+<body>
+    <h1>Hello from Sample Application!</h1>
+    <p>This application is deployed to the managed domain.</p>
+    <p>Server: <%= request.getServerName() %></p>
+</body>
+</html>
+EOF
+Create a web.xml file:
+cat > /tmp/sample-app/WEB-INF/web.xml << 'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<web-app xmlns="http://java.sun.com/xml/ns/javaee"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://java.sun.com/xml/ns/javaee
+         http://java.sun.com/xml/ns/javaee/web-app_3_0.xsd"
+         version="3.0">
+    <display-name>Sample Application</display-name>
+</web-app>
+EOF
+Create the WAR file:
+cd /tmp
+jar -cvf sample-app.war -C sample-app/ .
+Subtask 2.2: Deploy Using CLI
+Connect to CLI (if not already connected):
+/opt/jboss-eap-7.4/bin/jboss-cli.sh --connect --controller=localhost:9990
+Deploy the application to the domain repository:
+deploy /tmp/sample-app.war
+Verify the deployment was added to the content repository:
+/deployment=sample-app.war:read-resource
+Check deployment status:
+deployment-info
+Subtask 2.3: Assign Deployment to Server Groups
+List available server groups:
+/server-group=*:read-resource(include-runtime=false)
+Assign the deployment to the main-server-group:
+/server-group=main-server-group/deployment=sample-app.war:add(enabled=true)
+Assign the deployment to other-server-group (if it exists):
+/server-group=other-server-group/deployment=sample-app.war:add(enabled=true)
+Verify deployment assignment:
+/server-group=main-server-group/deployment=sample-app.war:read-resource
+Subtask 2.4: Monitor Deployment Status
+Check deployment status across all server groups:
+/server-group=*/deployment=*:read-attribute(name=status)
+Get detailed deployment information:
+deployment-info --name=sample-app.war
+Check server status:
+/host=master/server=*/deployment=sample-app.war:read-attribute(name=status)
+Task 3: Deploy Applications Using Web Console
+Subtask 3.1: Access Deployment Interface
+Open the web console at http://localhost:9990/console
+
+Navigate to Deployments in the left sidebar
+
+Click on "Add Deployment" button
+
+Subtask 3.2: Upload and Deploy Application
+Create another sample application for web console deployment:
+mkdir -p /tmp/web-console-app/WEB-INF
+Create index.html:
+cat > /tmp/web-console-app/index.html << 'EOF'
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Web Console Deployed App</title>
+</head>
+<body>
+    <h1>Deployed via Web Console!</h1>
+    <p>This application was deployed using the JBoss web console.</p>
+</body>
+</html>
+EOF
+Create web.xml:
+cat > /tmp/web-console-app/WEB-INF/web.xml << 'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<web-app xmlns="http://java.sun.com/xml/ns/javaee"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://java.sun.com/xml/ns/javaee
+         http://java.sun.com/xml/ns/javaee/web-app_3_0.xsd"
+         version="3.0">
+    <display-name>Web Console App</display-name>
+</web-app>
+EOF
+Create the WAR file:
+cd /tmp
+jar -cvf web-console-app.war -C web-console-app/ .
+Subtask 3.3: Deploy Through Web Interface
+In the web console, click "Add Deployment"
+
+Select "Upload a new deployment"
+
+Browse and select /tmp/web-console-app.war
+
+Click "Next" and provide deployment details:
+
+Name: web-console-app.war
+Runtime Name: web-console-app.war
+Click "Save" to add to content repository
+
+Subtask 3.4: Assign to Server Groups via Web Console
+Navigate to Server Groups in the left sidebar
+
+Select "main-server-group"
+
+Go to the "Deployments" tab
+
+Click "Add Deployment"
+
+Select "Choose from content repository"
+
+Select "web-console-app.war" and click "Add"
+
+Enable the deployment by clicking the toggle switch
+
+Repeat for other server groups as needed
+
+Task 4: Monitor and Verify Deployments
+Subtask 4.1: Verify Deployment Status Using CLI
+Connect to CLI and check all deployments:
+deployment-info
+Check specific deployment status:
+/server-group=main-server-group/deployment=sample-app.war:read-attribute(name=status)
+Verify deployment on individual servers:
+/host=master/server=server-one/deployment=sample-app.war:read-attribute(name=status)
+Get runtime information:
+/host=master/server=server-one/deployment=sample-app.war:read-attribute(name=enabled)
+Subtask 4.2: Test Application Access
+Identify server ports by checking server configurations:
+/host=master/server-config=server-one/socket-binding-group=standard-sockets/socket-binding=http:read-attribute(name=port)
+Test the first application:
+curl http://localhost:8080/sample-app/
+Test the second application:
+curl http://localhost:8080/web-console-app/
+If using different ports, adjust accordingly:
+curl http://localhost:8230/sample-app/
+Subtask 4.3: Monitor Through Web Console
+In the web console, navigate to Runtime
+
+Select "Server Groups"
+
+Click on "main-server-group"
+
+View the "Deployments" tab to see deployment status
+
+Check individual servers by navigating to:
+
+Runtime → Hosts → master → Servers
+Select a server and view its deployments
+
+Subtask 4.4: View Deployment Logs
+Check server logs for deployment messages:
+tail -f /opt/jboss-eap-7.4/domain/servers/server-one/log/server.log
+Look for deployment-related messages such as:
+
+Deployed "sample-app.war"
+Started service jboss.deployment.unit
+Check for any deployment errors in the logs
+
+Task 5: Advanced Deployment Operations
+Subtask 5.1: Update Existing Deployments
+Modify the sample application:
+echo "<h2>Updated Application - Version 2.0</h2>" >> /tmp/sample-app/index.html
+Recreate the WAR file:
+cd /tmp
+jar -cvf sample-app-v2.war -C sample-app/ .
+Deploy the updated version using CLI:
+deploy /tmp/sample-app-v2.war --force
+Verify the update:
+curl http://localhost:8080/sample-app-v2/
+Subtask 5.2: Undeploy Applications
+Undeploy from server groups first:
+/server-group=main-server-group/deployment=sample-app.war:remove
+Remove from content repository:
+/deployment=sample-app.war:remove
+Verify removal:
+deployment-info
+Subtask 5.3: Deploy to Specific Server Groups
+Create a deployment for specific server group:
+deploy /tmp/web-console-app.war --server-groups=other-server-group
+Verify deployment is only on specified group:
+/server-group=other-server-group/deployment=web-console-app.war:read-resource
+Check that it's not on main-server-group:
+/server-group=main-server-group/deployment=web-console-app.war:read-resource
+Troubleshooting Common Issues
+Issue 1: Deployment Fails
+Symptoms: Deployment shows as failed status
+
+Solutions:
+
+Check server logs:
+tail -n 50 /opt/jboss-eap-7.4/domain/servers/server-one/log/server.log
+Verify application structure:
+jar -tf /tmp/sample-app.war
+Check for port conflicts:
+netstat -tlnp | grep :8080
+Issue 2: Cannot Access Deployed Application
+Symptoms: Application deploys successfully but returns 404
+
+Solutions:
+
+Verify deployment is enabled:
+/server-group=main-server-group/deployment=sample-app.war:read-attribute(name=enabled)
+Check correct port and context:
+curl -v http://localhost:8080/sample-app/
+Verify server is running:
+/host=master/server=server-one:read-attribute(name=server-state)
+Issue 3: CLI Connection Issues
+Symptoms: Cannot connect to domain controller
+
+Solutions:
+
+Check if domain is running:
+ps aux | grep domain
+Verify management port:
+netstat -tlnp | grep :9990
+Check firewall settings:
+sudo firewall-cmd --list-ports
+Verification and Testing
+Final Verification Steps
+List all deployments:
+deployment-info
+Check server group assignments:
+/server-group=*/deployment=*:read-resource(include-runtime=false)
+Verify application accessibility:
+curl http://localhost:8080/web-console-app/
+Check deployment status in web console:
+Navigate to Deployments
+Verify all applications show as "OK"
+Conclusion
+In this lab, you have successfully:
+
+• Deployed applications to a JBoss EAP managed domain using both CLI and web console methods • Assigned deployments to specific server groups, understanding how applications are distributed across the domain • Monitored deployment processes and verified status using multiple methods • Learned troubleshooting techniques for common deployment issues • Performed advanced operations like updates and selective deployments
+
+Why This Matters: Understanding domain deployments is crucial for enterprise environments where applications need to be deployed across multiple servers consistently. The managed domain approach provides centralized control while maintaining scalability and reliability. These skills are essential for JBoss administrators managing production environments where applications must be deployed efficiently and monitored effectively.
+
+The techniques learned in this lab form the foundation for more advanced topics like rolling deployments, deployment overlays, and automated deployment strategies in enterprise environments.
