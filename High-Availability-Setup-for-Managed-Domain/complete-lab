@@ -1,0 +1,625 @@
+Lab 16: High Availability Setup for Managed Domain
+Objectives
+By the end of this lab, students will be able to:
+
+• Configure and implement High Availability (HA) for managed servers using multiple host controllers in JBoss EAP/WildFly • Set up a domain controller with multiple host controllers for redundancy • Test failover scenarios and recovery procedures for managed servers • Monitor HA status and health through the management interface • Understand the concepts of domain mode, host controllers, and server groups in a clustered environment • Troubleshoot common HA configuration issues
+
+Prerequisites
+Before starting this lab, students should have:
+
+• Basic understanding of JBoss EAP/WildFly application server concepts • Familiarity with Linux command line operations • Knowledge of domain mode vs standalone mode in JBoss/WildFly • Understanding of basic networking concepts (IP addresses, ports) • Experience with text editors like vi/vim or nano
+
+Lab Environment
+Ready-to-Use Cloud Machines: Al Nafi provides pre-configured Linux-based cloud machines for this lab. Simply click Start Lab to access your environment - no need to build your own VM or install software.
+
+Your lab environment includes: • 3 CentOS/RHEL virtual machines with WildFly pre-installed • Pre-configured network connectivity between machines • All necessary tools and utilities
+
+Task 1: Set Up Domain Controller and Multiple Host Controllers
+Subtask 1.1: Prepare the Environment
+Access your lab machines
+
+You will have three machines available:
+
+domain-controller (192.168.1.10) - Primary domain controller
+host-controller-1 (192.168.1.11) - First host controller
+host-controller-2 (192.168.1.12) - Second host controller
+Verify WildFly installation on all machines
+
+Connect to each machine and verify WildFly is installed:
+
+# Check WildFly installation
+ls -la /opt/wildfly
+
+# Verify Java installation
+java -version
+
+# Check if WildFly user exists
+id wildfly
+Subtask 1.2: Configure the Domain Controller
+Connect to the domain-controller machine (192.168.1.10)
+
+Create management user for domain administration
+
+# Switch to wildfly user
+sudo su - wildfly
+
+# Navigate to WildFly bin directory
+cd /opt/wildfly/bin
+
+# Create management user
+./add-user.sh
+When prompted:
+
+Select a for Management User
+Username: admin
+Password: Admin123!
+Groups: Press Enter (default)
+Is this user going to be used for one AS process: no
+Configure domain controller settings
+
+Edit the domain configuration:
+
+# Edit host-master.xml
+vi /opt/wildfly/domain/configuration/host-master.xml
+Modify the management interfaces section:
+
+<management-interfaces>
+    <native-interface security-realm="ManagementRealm">
+        <socket interface="management" port="${jboss.management.native.port:9999}"/>
+    </native-interface>
+    <http-interface security-realm="ManagementRealm">
+        <socket interface="management" port="${jboss.management.http.port:9990}"/>
+    </http-interface>
+</management-interfaces>
+Update the interfaces section to bind to all interfaces:
+
+<interfaces>
+    <interface name="management">
+        <inet-address value="0.0.0.0"/>
+    </interface>
+    <interface name="public">
+        <inet-address value="0.0.0.0"/>
+    </interface>
+</interfaces>
+Start the domain controller
+
+# Start domain controller
+./domain.sh --host-config=host-master.xml -b 0.0.0.0 -bmanagement=0.0.0.0
+Keep this terminal open and verify the domain controller starts successfully.
+
+Subtask 1.3: Configure First Host Controller
+Open a new terminal and connect to host-controller-1 (192.168.1.11)
+
+Create a slave user on the domain controller first
+
+From the domain-controller machine, create a slave user:
+
+# On domain-controller machine
+cd /opt/wildfly/bin
+./add-user.sh
+When prompted:
+
+Select a for Management User
+Username: slave1
+Password: Slave123!
+Groups: Press Enter
+Is this user going to be used for one AS process: yes
+Configure the first host controller
+
+On host-controller-1 machine:
+
+# Switch to wildfly user
+sudo su - wildfly
+
+# Navigate to WildFly directory
+cd /opt/wildfly/domain/configuration
+
+# Copy and modify host-slave.xml
+cp host-slave.xml host-slave1.xml
+
+# Edit the configuration
+vi host-slave1.xml
+Modify the host-slave1.xml file:
+
+<host name="host-controller-1" xmlns="urn:jboss:domain:19.0">
+    <management>
+        <security-realms>
+            <security-realm name="ManagementRealm">
+                <server-identities>
+                    <secret value="U2xhdmUxMjMh"/>
+                </server-identities>
+                <authentication>
+                    <local default-user="$local"/>
+                    <properties path="mgmt-users.properties" relative-to="jboss.domain.config.dir"/>
+                </authentication>
+            </security-realm>
+        </security-realms>
+        <management-interfaces>
+            <native-interface security-realm="ManagementRealm">
+                <socket interface="management" port="${jboss.management.native.port:19999}"/>
+            </native-interface>
+        </management-interfaces>
+    </management>
+    
+    <domain-controller>
+        <remote security-realm="ManagementRealm" username="slave1">
+            <discovery-options>
+                <static-discovery name="primary" protocol="remote" host="192.168.1.10" port="9999"/>
+            </discovery-options>
+        </remote>
+    </domain-controller>
+    
+    <interfaces>
+        <interface name="management">
+            <inet-address value="192.168.1.11"/>
+        </interface>
+        <interface name="public">
+            <inet-address value="192.168.1.11"/>
+        </interface>
+    </interfaces>
+    
+    <servers>
+        <server name="server-one" group="main-server-group">
+            <socket-bindings port-offset="150"/>
+        </server>
+        <server name="server-two" group="other-server-group">
+            <socket-bindings port-offset="250"/>
+        </server>
+    </servers>
+</host>
+Note: The secret value "U2xhdmUxMjMh" is the base64 encoding of "Slave123!"
+
+Start the first host controller
+
+cd /opt/wildfly/bin
+./domain.sh --host-config=host-slave1.xml
+Subtask 1.4: Configure Second Host Controller
+Connect to host-controller-2 (192.168.1.12)
+
+Create another slave user on the domain controller
+
+From the domain-controller machine terminal:
+
+# Create second slave user
+./add-user.sh
+When prompted:
+
+Username: slave2
+Password: Slave456!
+Is this user going to be used for one AS process: yes
+Configure the second host controller
+
+On host-controller-2 machine:
+
+# Switch to wildfly user
+sudo su - wildfly
+
+# Navigate to configuration directory
+cd /opt/wildfly/domain/configuration
+
+# Create host-slave2.xml
+cp host-slave.xml host-slave2.xml
+
+# Edit the configuration
+vi host-slave2.xml
+Configure host-slave2.xml:
+
+<host name="host-controller-2" xmlns="urn:jboss:domain:19.0">
+    <management>
+        <security-realms>
+            <security-realm name="ManagementRealm">
+                <server-identities>
+                    <secret value="U2xhdmU0NTYh"/>
+                </server-identities>
+                <authentication>
+                    <local default-user="$local"/>
+                    <properties path="mgmt-users.properties" relative-to="jboss.domain.config.dir"/>
+                </authentication>
+            </security-realm>
+        </security-realms>
+        <management-interfaces>
+            <native-interface security-realm="ManagementRealm">
+                <socket interface="management" port="${jboss.management.native.port:29999}"/>
+            </native-interface>
+        </management-interfaces>
+    </management>
+    
+    <domain-controller>
+        <remote security-realm="ManagementRealm" username="slave2">
+            <discovery-options>
+                <static-discovery name="primary" protocol="remote" host="192.168.1.10" port="9999"/>
+            </discovery-options>
+        </remote>
+    </domain-controller>
+    
+    <interfaces>
+        <interface name="management">
+            <inet-address value="192.168.1.12"/>
+        </interface>
+        <interface name="public">
+            <inet-address value="192.168.1.12"/>
+        </interface>
+    </interfaces>
+    
+    <servers>
+        <server name="server-three" group="main-server-group">
+            <socket-bindings port-offset="350"/>
+        </server>
+        <server name="server-four" group="other-server-group">
+            <socket-bindings port-offset="450"/>
+        </server>
+    </servers>
+</host>
+Note: The secret value "U2xhdmU0NTYh" is the base64 encoding of "Slave456!"
+
+Start the second host controller
+
+cd /opt/wildfly/bin
+./domain.sh --host-config=host-slave2.xml
+Task 2: Test Failover and Recovery Procedures
+Subtask 2.1: Verify Initial Setup
+Access the management console
+
+Open a web browser and navigate to:
+
+http://192.168.1.10:9990
+Login with:
+
+Username: admin
+Password: Admin123!
+Verify all hosts are connected
+
+In the management console:
+
+Navigate to Runtime → Topology
+Verify you can see all three hosts:
+master (domain-controller)
+host-controller-1
+host-controller-2
+Check server status
+
+Navigate to Runtime → Server Instances and verify all servers are running:
+
+server-one (on host-controller-1)
+server-two (on host-controller-1)
+server-three (on host-controller-2)
+server-four (on host-controller-2)
+Subtask 2.2: Deploy a Test Application
+Create a simple test application
+
+On the domain-controller machine:
+
+# Create a simple WAR file for testing
+mkdir -p /tmp/testapp/WEB-INF
+
+# Create web.xml
+cat > /tmp/testapp/WEB-INF/web.xml << 'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<web-app xmlns="http://java.sun.com/xml/ns/javaee"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://java.sun.com/xml/ns/javaee 
+         http://java.sun.com/xml/ns/javaee/web-app_3_0.xsd"
+         version="3.0">
+    <display-name>HA Test Application</display-name>
+</web-app>
+EOF
+
+# Create index.jsp
+cat > /tmp/testapp/index.jsp << 'EOF'
+<%@ page import="java.net.InetAddress" %>
+<html>
+<head><title>HA Test Application</title></head>
+<body>
+    <h1>High Availability Test</h1>
+    <p>Server: <%= InetAddress.getLocalHost().getHostName() %></p>
+    <p>Time: <%= new java.util.Date() %></p>
+    <p>Session ID: <%= session.getId() %></p>
+</body>
+</html>
+EOF
+
+# Create WAR file
+cd /tmp/testapp
+jar -cvf ../hatest.war *
+Deploy the application through management console
+
+In the web management console:
+
+Navigate to Deployments
+Click Add → Upload a new deployment
+Select /tmp/hatest.war
+Assign to main-server-group
+Enable the deployment
+Subtask 2.3: Test Application Accessibility
+Test application on all servers
+
+# Test server-one (port 8230 = 8080 + 150 offset)
+curl http://192.168.1.11:8230/hatest/
+
+# Test server-three (port 8430 = 8080 + 350 offset)
+curl http://192.168.1.12:8430/hatest/
+Verify load balancing setup
+
+Configure a simple load balancer using CLI:
+
+# Connect to CLI
+cd /opt/wildfly/bin
+./jboss-cli.sh --connect --controller=192.168.1.10:9999
+Execute these CLI commands:
+
+# Add mod_cluster configuration
+/profile=full-ha/subsystem=modcluster:add
+/profile=full-ha/subsystem=modcluster/mod-cluster-config=configuration:add(connector=ajp)
+
+# Reload servers
+/host=host-controller-1/server=server-one:reload
+/host=host-controller-2/server=server-three:reload
+Subtask 2.4: Simulate Host Controller Failure
+Monitor current status
+
+Before testing failover, document the current state:
+
+# Check running processes
+ps aux | grep java
+
+# Check network connections
+netstat -tlnp | grep :999
+Simulate host-controller-1 failure
+
+On host-controller-1 machine, stop the host controller:
+
+# Find the process ID
+ps aux | grep "host-slave1.xml"
+
+# Kill the process (simulate unexpected failure)
+kill -9 <process_id>
+Observe failover behavior
+
+In the management console:
+
+Navigate to Runtime → Topology
+Observe that host-controller-1 is no longer available
+Check that server-one and server-two are no longer accessible
+Verify that server-three and server-four on host-controller-2 are still running
+Test application availability
+
+# This should fail (server-one is down)
+curl http://192.168.1.11:8230/hatest/
+
+# This should still work (server-three is up)
+curl http://192.168.1.12:8430/hatest/
+Subtask 2.5: Test Recovery Procedures
+Restart the failed host controller
+
+On host-controller-1 machine:
+
+# Restart the host controller
+cd /opt/wildfly/bin
+./domain.sh --host-config=host-slave1.xml &
+Verify recovery
+
+Monitor the recovery process:
+
+# Check logs for successful reconnection
+tail -f /opt/wildfly/domain/log/host-controller.log
+In the management console:
+
+Verify host-controller-1 reappears in the topology
+Check that server-one and server-two are automatically restarted
+Confirm application accessibility is restored
+Test application after recovery
+
+# This should work again
+curl http://192.168.1.11:8230/hatest/
+Task 3: Monitor HA Status in the Management Interface
+Subtask 3.1: Configure Monitoring and Logging
+Enable detailed logging for HA events
+
+Connect to CLI and configure logging:
+
+./jboss-cli.sh --connect --controller=192.168.1.10:9999
+Execute these commands:
+
+# Add logger for domain management
+/subsystem=logging/logger=org.jboss.as.domain:add(level=DEBUG)
+
+# Add logger for host controller
+/subsystem=logging/logger=org.jboss.as.host.controller:add(level=INFO)
+
+# Add logger for server management
+/subsystem=logging/logger=org.jboss.as.server:add(level=INFO)
+Configure JMX monitoring
+
+Enable JMX for monitoring:
+
+# Enable JMX subsystem
+/profile=full-ha/subsystem=jmx:add
+/profile=full-ha/subsystem=jmx/expose-model=resolved:add
+Subtask 3.2: Create Monitoring Dashboard
+Access runtime monitoring
+
+In the management console:
+
+Navigate to Runtime → Server Instances
+Select each server and review:
+Status (Running/Stopped)
+Server State (reload-required, restart-required, etc.)
+Uptime
+Monitor resource utilization
+
+For each server instance:
+
+Navigate to Monitor → JVM
+Review:
+Heap Usage
+Non-Heap Usage
+Thread Count
+Classes Loaded
+Check deployment status
+
+Navigate to Runtime → Manage Deployments:
+
+Verify deployment status across all server groups
+Check for any deployment failures or warnings
+Subtask 3.3: Set Up Health Checks
+Configure health check endpoints
+
+Add health check configuration:
+
+# Connect to CLI
+./jboss-cli.sh --connect --controller=192.168.1.10:9999
+
+# Add health subsystem to profile
+/profile=full-ha/subsystem=health:add
+/profile=full-ha/subsystem=health/health-check=server-state:add
+/profile=full-ha/subsystem=health/health-check=boot-errors:add
+Create monitoring script
+
+Create a script to monitor HA status:
+
+cat > /tmp/monitor_ha.sh << 'EOF'
+#!/bin/bash
+
+echo "=== HA Status Monitor ==="
+echo "Timestamp: $(date)"
+echo
+
+# Check domain controller
+echo "Domain Controller Status:"
+curl -s --digest -u admin:Admin123! http://192.168.1.10:9990/management \
+     -H "Content-Type: application/json" \
+     -d '{"operation":"read-attribute","name":"server-state"}' | \
+     python -m json.tool 2>/dev/null || echo "Domain Controller: DOWN"
+echo
+
+# Check host controllers
+echo "Host Controllers:"
+for host in host-controller-1 host-controller-2; do
+    echo -n "$host: "
+    curl -s --digest -u admin:Admin123! http://192.168.1.10:9990/management \
+         -H "Content-Type: application/json" \
+         -d "{\"operation\":\"read-attribute\",\"address\":[\"host\",\"$host\"],\"name\":\"host-state\"}" | \
+         grep -o '"result":"[^"]*"' | cut -d'"' -f4 || echo "DOWN"
+done
+echo
+
+# Check servers
+echo "Server Status:"
+servers=("host-controller-1:server-one" "host-controller-1:server-two" "host-controller-2:server-three" "host-controller-2:server-four")
+for server in "${servers[@]}"; do
+    host=$(echo $server | cut -d: -f1)
+    srv=$(echo $server | cut -d: -f2)
+    echo -n "$server: "
+    curl -s --digest -u admin:Admin123! http://192.168.1.10:9990/management \
+         -H "Content-Type: application/json" \
+         -d "{\"operation\":\"read-attribute\",\"address\":[\"host\",\"$host\",\"server\",\"$srv\"],\"name\":\"server-state\"}" | \
+         grep -o '"result":"[^"]*"' | cut -d'"' -f4 || echo "DOWN"
+done
+echo
+EOF
+
+chmod +x /tmp/monitor_ha.sh
+Run the monitoring script
+
+# Execute monitoring script
+/tmp/monitor_ha.sh
+Subtask 3.4: Test Monitoring During Failures
+Run continuous monitoring
+
+# Run monitoring every 30 seconds
+watch -n 30 /tmp/monitor_ha.sh
+Simulate various failure scenarios
+
+In separate terminals, test different failure scenarios:
+
+Scenario 1: Single server failure
+
+# Stop specific server
+./jboss-cli.sh --connect --controller=192.168.1.10:9999
+/host=host-controller-1/server=server-one:stop
+Scenario 2: Host controller network isolation
+
+# Simulate network issues (on host-controller-1)
+sudo iptables -A OUTPUT -d 192.168.1.10 -j DROP
+
+# Restore after testing
+sudo iptables -D OUTPUT -d 192.168.1.10 -j DROP
+Document monitoring results
+
+Create a log of observed behaviors:
+
+# Create monitoring log
+echo "HA Monitoring Test Results" > /tmp/ha_test_results.log
+echo "=========================" >> /tmp/ha_test_results.log
+echo >> /tmp/ha_test_results.log
+
+# Add timestamp and results
+echo "Test started: $(date)" >> /tmp/ha_test_results.log
+/tmp/monitor_ha.sh >> /tmp/ha_test_results.log
+Troubleshooting Common Issues
+Issue 1: Host Controller Cannot Connect to Domain Controller
+Symptoms: Host controller fails to start or shows connection errors
+
+Solutions:
+
+# Check network connectivity
+ping 192.168.1.10
+
+# Verify domain controller is listening
+netstat -tlnp | grep :9999
+
+# Check firewall settings
+sudo firewall-cmd --list-all
+
+# Verify authentication credentials
+echo "U2xhdmUxMjMh" | base64 -d  # Should output: Slave123!
+Issue 2: Servers Not Starting on Host Controllers
+Symptoms: Host controller connects but servers remain stopped
+
+Solutions:
+
+# Check server configuration
+./jboss-cli.sh --connect --controller=192.168.1.10:9999
+/host=host-controller-1/server=server-one:read-resource
+
+# Check for port conflicts
+netstat -tlnp | grep 8230
+
+# Review server logs
+tail -f /opt/wildfly/domain/servers/server-one/log/server.log
+Issue 3: Management Console Access Issues
+Symptoms: Cannot access web management console
+
+Solutions:
+
+# Verify management interface binding
+grep -A 5 "management-interfaces" /opt/wildfly/domain/configuration/host-master.xml
+
+# Check if management port is accessible
+telnet 192.168.1.10 9990
+
+# Verify user credentials
+cat /opt/wildfly/domain/configuration/mgmt-users.properties
+Conclusion
+In this lab, you have successfully:
+
+• Implemented High Availability for managed servers using multiple host controllers, creating a robust distributed environment that can handle component failures gracefully
+
+• Configured Domain Mode Architecture with one domain controller and two host controllers, each managing multiple server instances across different physical hosts
+
+• Tested Failover Scenarios by simulating host controller failures and observing how the system maintains service availability through remaining components
+
+• Implemented Recovery Procedures by restarting failed components and verifying automatic reconnection and service restoration
+
+• Set Up Comprehensive Monitoring using the management interface, CLI tools, and custom scripts to track HA status and system health
+
+• Created Monitoring Dashboards that provide real-time visibility into server states, resource utilization, and deployment status across the entire domain
+
+This High Availability setup is crucial for production environments where system uptime is critical. The skills you've learned enable you to:
+
+Design resilient application server architectures
+Implement automated failover mechanisms
+Monitor distributed systems effectively
+Troubleshoot HA-related issues
+Ensure business continuity through proper redundancy
+The domain mode architecture you've configured provides the foundation for enterprise-grade deployments, allowing centralized management while distributing risk across multiple host controllers and servers. This approach is essential for meeting Service Level Agreements (SLAs) and maintaining high system availability in production environments.
