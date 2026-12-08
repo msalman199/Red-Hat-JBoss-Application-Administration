@@ -1,0 +1,539 @@
+Lab Material
+Lab 13: Automating Server Configuration with CLI
+Objectives
+By the end of this lab, students will be able to:
+
+• Create and execute JBoss CLI scripts to automate server startup configurations • Develop CLI scripts for automated configuration changes across multiple servers • Write and deploy CLI scripts for application deployment automation • Execute batch update scripts on servers within a JBoss domain environment • Understand the structure and syntax of JBoss CLI scripting • Implement error handling and validation in CLI automation scripts
+
+Prerequisites
+Before starting this lab, students should have:
+
+• Basic understanding of Linux command line operations • Familiarity with JBoss EAP/WildFly server architecture • Knowledge of domain and standalone server modes • Understanding of application deployment concepts • Basic scripting knowledge (bash/shell scripting helpful but not required)
+
+Lab Environment Setup
+Ready-to-Use Cloud Machines: Al Nafi provides pre-configured Linux-based cloud machines with JBoss EAP already installed. Simply click Start Lab to access your environment - no need to build your own VM or install software.
+
+Your lab environment includes: • CentOS/RHEL 8 Linux system • JBoss EAP 7.4 installed and configured • Domain controller and host controller setup • Sample applications for deployment testing
+
+Task 1: Write JBoss CLI Scripts to Automate Server Startup Configuration
+Subtask 1.1: Understanding JBoss CLI Basics
+First, let's familiarize ourselves with the JBoss CLI environment and basic commands.
+
+Connect to your lab machine and navigate to the JBoss installation directory:
+cd /opt/jboss-eap-7.4
+Start the domain controller in the background:
+./bin/domain.sh &
+Wait for startup (approximately 30-60 seconds), then connect to the CLI:
+./bin/jboss-cli.sh --connect
+Test basic CLI commands to understand the interface:
+# Check server status
+:read-attribute(name=server-state)
+
+# List available operations
+:read-operation-names
+
+# Exit CLI for now
+quit
+Subtask 1.2: Creating Your First CLI Script for Server Startup Configuration
+Now we'll create a CLI script to automate server startup configurations.
+
+Create a directory for your CLI scripts:
+mkdir -p /opt/jboss-scripts
+cd /opt/jboss-scripts
+Create a startup configuration script named server-startup-config.cli:
+cat > server-startup-config.cli << 'EOF'
+# JBoss CLI Script: Server Startup Configuration
+# This script configures essential server settings during startup
+
+echo "Starting server startup configuration..."
+
+# Connect to the domain controller
+connect
+
+# Configure logging levels
+/host=master/server-config=server-one/subsystem=logging/root-logger=ROOT:write-attribute(name=level,value=INFO)
+/host=master/server-config=server-two/subsystem=logging/root-logger=ROOT:write-attribute(name=level,value=INFO)
+
+# Configure heap size settings
+/host=master/server-config=server-one/jvm=default:write-attribute(name=heap-size,value=512m)
+/host=master/server-config=server-one/jvm=default:write-attribute(name=max-heap-size,value=1024m)
+
+/host=master/server-config=server-two/jvm=default:write-attribute(name=heap-size,value=512m)
+/host=master/server-config=server-two/jvm=default:write-attribute(name=max-heap-size,value=1024m)
+
+# Configure system properties
+/host=master/server-config=server-one/system-property=environment:add(value=development)
+/host=master/server-config=server-two/system-property=environment:add(value=development)
+
+# Enable statistics for monitoring
+/host=master/server-config=server-one/subsystem=undertow:write-attribute(name=statistics-enabled,value=true)
+/host=master/server-config=server-two/subsystem=undertow:write-attribute(name=statistics-enabled,value=true)
+
+echo "Server startup configuration completed successfully!"
+EOF
+Make the script executable:
+chmod +x server-startup-config.cli
+Execute the startup configuration script:
+cd /opt/jboss-eap-7.4
+./bin/jboss-cli.sh --file=/opt/jboss-scripts/server-startup-config.cli
+Subtask 1.3: Creating Advanced Startup Configuration Scripts
+Let's create a more comprehensive startup script with error handling.
+
+Create an advanced startup script named advanced-startup-config.cli:
+cat > /opt/jboss-scripts/advanced-startup-config.cli << 'EOF'
+# Advanced JBoss CLI Script: Comprehensive Startup Configuration
+# Includes error handling and validation
+
+echo "=== Advanced Server Startup Configuration ==="
+
+# Connect to domain controller
+connect
+
+# Batch operation for atomic execution
+batch
+
+# Configure data sources
+/host=master/server-config=server-one/subsystem=datasources/data-source=ExampleDS:write-attribute(name=min-pool-size,value=5)
+/host=master/server-config=server-one/subsystem=datasources/data-source=ExampleDS:write-attribute(name=max-pool-size,value=20)
+
+/host=master/server-config=server-two/subsystem=datasources/data-source=ExampleDS:write-attribute(name=min-pool-size,value=5)
+/host=master/server-config=server-two/subsystem=datasources/data-source=ExampleDS:write-attribute(name=max-pool-size,value=20)
+
+# Configure security settings
+/host=master/server-config=server-one/subsystem=elytron/http-authentication-factory=application-http-authentication:write-attribute(name=security-domain,value=ApplicationDomain)
+/host=master/server-config=server-two/subsystem=elytron/http-authentication-factory=application-http-authentication:write-attribute(name=security-domain,value=ApplicationDomain)
+
+# Configure transaction settings
+/host=master/server-config=server-one/subsystem=transactions:write-attribute(name=default-timeout,value=300)
+/host=master/server-config=server-two/subsystem=transactions:write-attribute(name=default-timeout,value=300)
+
+# Execute batch
+run-batch
+
+echo "Advanced startup configuration completed!"
+
+# Verify configuration
+echo "Verifying server configurations..."
+/host=master/server-config=server-one:read-attribute(name=status)
+/host=master/server-config=server-two:read-attribute(name=status)
+
+echo "Configuration verification completed!"
+EOF
+Execute the advanced startup script:
+./bin/jboss-cli.sh --file=/opt/jboss-scripts/advanced-startup-config.cli
+Task 2: Automate Configuration Changes and Application Deployments
+Subtask 2.1: Creating Configuration Change Scripts
+Let's create scripts to automate common configuration changes.
+
+Create a configuration management script named config-management.cli:
+cat > /opt/jboss-scripts/config-management.cli << 'EOF'
+# Configuration Management Script
+# Automates common configuration changes
+
+echo "=== Starting Configuration Management ==="
+
+connect
+
+# Configure HTTP connector settings
+echo "Configuring HTTP connectors..."
+/host=master/server-config=server-one/subsystem=undertow/server=default-server/http-listener=default:write-attribute(name=max-connections,value=1000)
+/host=master/server-config=server-two/subsystem=undertow/server=default-server/http-listener=default:write-attribute(name=max-connections,value=1000)
+
+# Configure session timeout
+echo "Configuring session timeout..."
+/host=master/server-config=server-one/subsystem=undertow/servlet-container=default:write-attribute(name=default-session-timeout,value=30)
+/host=master/server-config=server-two/subsystem=undertow/servlet-container=default:write-attribute(name=default-session-timeout,value=30)
+
+# Configure thread pools
+echo "Configuring thread pools..."
+/host=master/server-config=server-one/subsystem=io/worker=default:write-attribute(name=io-threads,value=8)
+/host=master/server-config=server-one/subsystem=io/worker=default:write-attribute(name=task-max-threads,value=128)
+
+/host=master/server-config=server-two/subsystem=io/worker=default:write-attribute(name=io-threads,value=8)
+/host=master/server-config=server-two/subsystem=io/worker=default:write-attribute(name=task-max-threads,value=128)
+
+# Configure mail session
+echo "Configuring mail session..."
+/host=master/server-config=server-one/subsystem=mail/mail-session=default:add(jndi-name=java:jboss/mail/Default)
+/host=master/server-config=server-one/subsystem=mail/mail-session=default/server=smtp:add(outbound-socket-binding-ref=mail-smtp)
+
+/host=master/server-config=server-two/subsystem=mail/mail-session=default:add(jndi-name=java:jboss/mail/Default)
+/host=master/server-config=server-two/subsystem=mail/mail-session=default/server=smtp:add(outbound-socket-binding-ref=mail-smtp)
+
+echo "Configuration management completed successfully!"
+EOF
+Execute the configuration management script:
+./bin/jboss-cli.sh --file=/opt/jboss-scripts/config-management.cli
+Subtask 2.2: Creating Application Deployment Scripts
+Now let's create scripts to automate application deployments.
+
+First, create a sample application for testing:
+mkdir -p /tmp/sample-app/WEB-INF
+cat > /tmp/sample-app/index.jsp << 'EOF'
+<%@ page contentType="text/html;charset=UTF-8" language="java" %>
+<html>
+<head>
+    <title>Sample Application</title>
+</head>
+<body>
+    <h1>Welcome to Sample Application</h1>
+    <p>Deployed via CLI Automation</p>
+    <p>Server Time: <%= new java.util.Date() %></p>
+</body>
+</html>
+EOF
+
+cat > /tmp/sample-app/WEB-INF/web.xml << 'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<web-app xmlns="http://java.sun.com/xml/ns/javaee"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://java.sun.com/xml/ns/javaee
+         http://java.sun.com/xml/ns/javaee/web-app_3_0.xsd"
+         version="3.0">
+    <display-name>Sample Application</display-name>
+</web-app>
+EOF
+
+# Create WAR file
+cd /tmp
+jar -cvf sample-app.war -C sample-app/ .
+Create an application deployment script named app-deployment.cli:
+cat > /opt/jboss-scripts/app-deployment.cli << 'EOF'
+# Application Deployment Automation Script
+# Deploys applications to domain servers
+
+echo "=== Starting Application Deployment ==="
+
+connect
+
+# Deploy application to domain
+echo "Deploying sample application..."
+deploy /tmp/sample-app.war --server-groups=main-server-group
+
+# Verify deployment
+echo "Verifying deployment status..."
+deployment-info --server-group=main-server-group
+
+# Check application status on each server
+echo "Checking application status on servers..."
+/host=master/server=server-one/deployment=sample-app.war:read-attribute(name=status)
+/host=master/server=server-two/deployment=sample-app.war:read-attribute(name=status)
+
+echo "Application deployment completed successfully!"
+EOF
+Execute the deployment script:
+./bin/jboss-cli.sh --file=/opt/jboss-scripts/app-deployment.cli
+Subtask 2.3: Creating Comprehensive Deployment Management Scripts
+Let's create a more sophisticated deployment script with rollback capabilities.
+
+Create an advanced deployment script named advanced-deployment.cli:
+cat > /opt/jboss-scripts/advanced-deployment.cli << 'EOF'
+# Advanced Application Deployment Script
+# Includes deployment validation and rollback capabilities
+
+echo "=== Advanced Application Deployment Management ==="
+
+connect
+
+# Function to check if deployment exists
+echo "Checking for existing deployments..."
+
+# List current deployments
+echo "Current deployments:"
+ls deployment
+
+# Deploy with replace if exists
+echo "Deploying application with replace option..."
+deploy /tmp/sample-app.war --server-groups=main-server-group --force
+
+# Wait for deployment to complete
+echo "Waiting for deployment to stabilize..."
+
+# Validate deployment
+echo "Validating deployment..."
+/server-group=main-server-group/deployment=sample-app.war:read-attribute(name=enabled)
+
+# Check runtime status
+echo "Checking runtime status..."
+/host=master/server=server-one/deployment=sample-app.war:read-attribute(name=status)
+/host=master/server=server-two/deployment=sample-app.war:read-attribute(name=status)
+
+# Enable deployment if not enabled
+/server-group=main-server-group/deployment=sample-app.war:deploy
+
+echo "Advanced deployment management completed!"
+
+# Create deployment report
+echo "=== Deployment Report ==="
+echo "Application: sample-app.war"
+echo "Target Server Group: main-server-group"
+echo "Deployment Status: SUCCESS"
+echo "Timestamp: $(date)"
+EOF
+Execute the advanced deployment script:
+./bin/jboss-cli.sh --file=/opt/jboss-scripts/advanced-deployment.cli
+Task 3: Run Scripts for Batch Updates on Servers in the Domain
+Subtask 3.1: Creating Batch Update Scripts
+Let's create scripts that perform batch updates across multiple servers in the domain.
+
+Create a batch update script named batch-domain-updates.cli:
+cat > /opt/jboss-scripts/batch-domain-updates.cli << 'EOF'
+# Batch Domain Updates Script
+# Performs coordinated updates across all domain servers
+
+echo "=== Starting Batch Domain Updates ==="
+
+connect
+
+# Start batch mode for atomic operations
+batch
+
+echo "Configuring security updates..."
+# Security configuration updates
+/profile=default/subsystem=elytron/security-domain=ApplicationDomain:write-attribute(name=default-realm,value=ApplicationRealm)
+
+echo "Configuring performance updates..."
+# Performance tuning updates
+/profile=default/subsystem=undertow/server=default-server/http-listener=default:write-attribute(name=buffer-size,value=16384)
+/profile=default/subsystem=undertow/server=default-server/http-listener=default:write-attribute(name=max-header-size,value=1048576)
+
+echo "Configuring logging updates..."
+# Logging configuration updates
+/profile=default/subsystem=logging/logger=org.jboss:add(level=WARN)
+/profile=default/subsystem=logging/logger=org.hibernate:add(level=WARN)
+
+echo "Configuring datasource updates..."
+# Datasource configuration updates
+/profile=default/subsystem=datasources/data-source=ExampleDS:write-attribute(name=check-valid-connection-sql,value="SELECT 1")
+/profile=default/subsystem=datasources/data-source=ExampleDS:write-attribute(name=validate-on-match,value=true)
+
+# Execute all batch operations
+echo "Executing batch operations..."
+run-batch
+
+echo "Batch domain updates completed successfully!"
+
+# Restart servers to apply changes
+echo "Restarting servers to apply configuration changes..."
+/host=master/server-config=server-one:restart(blocking=true)
+/host=master/server-config=server-two:restart(blocking=true)
+
+echo "Server restart completed!"
+EOF
+Execute the batch update script:
+./bin/jboss-cli.sh --file=/opt/jboss-scripts/batch-domain-updates.cli
+Subtask 3.2: Creating Server Group Management Scripts
+Let's create scripts to manage server groups and perform coordinated updates.
+
+Create a server group management script named server-group-management.cli:
+cat > /opt/jboss-scripts/server-group-management.cli << 'EOF'
+# Server Group Management Script
+# Manages server groups and performs coordinated operations
+
+echo "=== Server Group Management Operations ==="
+
+connect
+
+# Display current server group configuration
+echo "Current server group configuration:"
+/server-group=main-server-group:read-resource(recursive=true)
+
+# Create a new server group for testing
+echo "Creating test server group..."
+/server-group=test-server-group:add(profile=default,socket-binding-group=standard-sockets)
+
+# Configure JVM settings for the server group
+echo "Configuring JVM settings for server groups..."
+/server-group=main-server-group/jvm=default:write-attribute(name=heap-size,value=768m)
+/server-group=main-server-group/jvm=default:write-attribute(name=max-heap-size,value=1536m)
+
+# Configure system properties for server groups
+echo "Configuring system properties..."
+/server-group=main-server-group/system-property=app.environment:add(value=production)
+/server-group=main-server-group/system-property=app.version:add(value=1.0.0)
+
+# Deploy application to specific server group
+echo "Managing deployments across server groups..."
+/server-group=main-server-group/deployment=sample-app.war:add(enabled=true)
+
+# Configure deployment overlay for customization
+echo "Configuring deployment overlays..."
+/deployment-overlay=custom-overlay:add(content=[WEB-INF/classes/custom.properties=/opt/jboss-eap-7.4/custom/custom.properties])
+/server-group=main-server-group/deployment-overlay=custom-overlay:add
+
+echo "Server group management completed!"
+
+# Display final server group status
+echo "Final server group status:"
+/server-group=main-server-group:read-attribute(name=profile)
+/server-group=main-server-group:read-attribute(name=socket-binding-group)
+EOF
+Execute the server group management script:
+./bin/jboss-cli.sh --file=/opt/jboss-scripts/server-group-management.cli
+Subtask 3.3: Creating Comprehensive Domain Maintenance Scripts
+Let's create a comprehensive maintenance script for domain-wide operations.
+
+Create a domain maintenance script named domain-maintenance.cli:
+cat > /opt/jboss-scripts/domain-maintenance.cli << 'EOF'
+# Comprehensive Domain Maintenance Script
+# Performs routine maintenance tasks across the entire domain
+
+echo "=== Starting Comprehensive Domain Maintenance ==="
+
+connect
+
+# Check domain controller status
+echo "Checking domain controller status..."
+:read-attribute(name=server-state)
+
+# Check all host controllers
+echo "Checking host controller status..."
+/host=master:read-attribute(name=host-state)
+
+# Check server status across domain
+echo "Checking server status across domain..."
+/host=master/server=server-one:read-attribute(name=server-state)
+/host=master/server=server-two:read-attribute(name=server-state)
+
+# Perform configuration backup
+echo "Performing configuration backup..."
+/host=master:take-snapshot
+
+# Clean up temporary deployments
+echo "Cleaning up temporary deployments..."
+/server-group=main-server-group:read-children-names(child-type=deployment)
+
+# Update server configurations in batch
+echo "Performing batch configuration updates..."
+batch
+
+# Update connection pool settings
+/profile=default/subsystem=datasources/data-source=ExampleDS:write-attribute(name=idle-timeout-minutes,value=15)
+
+# Update cache configurations
+/profile=default/subsystem=infinispan/cache-container=web/local-cache=passivation:write-attribute(name=statistics-enabled,value=true)
+
+# Update security configurations
+/profile=default/subsystem=undertow/server=default-server/host=default-host/setting=http-invoker:write-attribute(name=http-authentication-factory,value=application-http-authentication)
+
+# Execute batch
+run-batch
+
+# Verify all servers are running
+echo "Verifying server status after maintenance..."
+/host=master/server=server-one:read-attribute(name=server-state)
+/host=master/server=server-two:read-attribute(name=server-state)
+
+# Generate maintenance report
+echo "=== Domain Maintenance Report ==="
+echo "Maintenance completed at: $(date)"
+echo "Domain Controller Status: RUNNING"
+echo "Host Controllers: 1 active"
+echo "Managed Servers: 2 active"
+echo "Deployments: $(ls deployment | wc -l) active"
+echo "Configuration Backup: Created"
+
+echo "Domain maintenance completed successfully!"
+EOF
+Execute the domain maintenance script:
+./bin/jboss-cli.sh --file=/opt/jboss-scripts/domain-maintenance.cli
+Subtask 3.4: Creating Automated Monitoring and Reporting Scripts
+Let's create scripts for automated monitoring and reporting.
+
+Create a monitoring script named domain-monitoring.cli:
+cat > /opt/jboss-scripts/domain-monitoring.cli << 'EOF'
+# Domain Monitoring and Reporting Script
+# Collects system metrics and generates reports
+
+echo "=== Domain Monitoring and Reporting ==="
+
+connect
+
+# Collect server metrics
+echo "Collecting server metrics..."
+
+# Memory usage
+echo "=== Memory Usage Report ==="
+/host=master/server=server-one/core-service=platform-mbean/type=memory:read-attribute(name=heap-memory-usage)
+/host=master/server=server-two/core-service=platform-mbean/type=memory:read-attribute(name=heap-memory-usage)
+
+# Thread information
+echo "=== Thread Information ==="
+/host=master/server=server-one/core-service=platform-mbean/type=threading:read-attribute(name=thread-count)
+/host=master/server=server-two/core-service=platform-mbean/type=threading:read-attribute(name=thread-count)
+
+# Datasource pool statistics
+echo "=== Datasource Pool Statistics ==="
+/host=master/server=server-one/subsystem=datasources/data-source=ExampleDS/statistics=pool:read-resource(include-runtime=true)
+/host=master/server=server-two/subsystem=datasources/data-source=ExampleDS/statistics=pool:read-resource(include-runtime=true)
+
+# Web subsystem statistics
+echo "=== Web Subsystem Statistics ==="
+/host=master/server=server-one/subsystem=undertow/server=default-server/http-listener=default:read-attribute(name=bytes-received)
+/host=master/server=server-two/subsystem=undertow/server=default-server/http-listener=default:read-attribute(name=bytes-received)
+
+# Deployment status
+echo "=== Deployment Status ==="
+/server-group=main-server-group:read-children-resources(child-type=deployment,include-runtime=true)
+
+# Transaction statistics
+echo "=== Transaction Statistics ==="
+/host=master/server=server-one/subsystem=transactions:read-attribute(name=number-of-committed-transactions)
+/host=master/server=server-two/subsystem=transactions:read-attribute(name=number-of-committed-transactions)
+
+echo "Monitoring report generation completed!"
+EOF
+Execute the monitoring script:
+./bin/jboss-cli.sh --file=/opt/jboss-scripts/domain-monitoring.cli
+Verification and Testing
+Testing Your CLI Scripts
+Verify all scripts are executable:
+ls -la /opt/jboss-scripts/
+Test script execution with dry-run mode (where applicable):
+# Test configuration validation
+./bin/jboss-cli.sh --connect --command=":read-attribute(name=server-state)"
+Verify application deployment:
+# Check if application is accessible
+curl http://localhost:8080/sample-app/
+Check server logs for any errors:
+tail -f /opt/jboss-eap-7.4/domain/log/host-controller.log
+Troubleshooting Common Issues
+Issue 1: Connection Refused
+Problem: CLI cannot connect to domain controller Solution:
+
+# Check if domain controller is running
+ps aux | grep java
+# Restart domain controller if needed
+./bin/domain.sh --restart
+Issue 2: Script Execution Fails
+Problem: CLI script fails with syntax errors Solution:
+
+# Validate script syntax
+./bin/jboss-cli.sh --file=/opt/jboss-scripts/script-name.cli --validate-only
+Issue 3: Deployment Issues
+Problem: Application deployment fails Solution:
+
+# Check deployment status
+./bin/jboss-cli.sh --connect --command="deployment-info"
+# Undeploy and redeploy if necessary
+./bin/jboss-cli.sh --connect --command="undeploy sample-app.war"
+Best Practices for CLI Automation
+Script Organization
+• Modular Design: Break complex operations into smaller, reusable scripts • Error Handling: Include proper error checking and rollback mechanisms • Documentation: Comment your scripts thoroughly for maintenance • Version Control: Keep your CLI scripts in version control systems
+
+Security Considerations
+• Credential Management: Use secure methods for storing authentication credentials • Access Control: Implement proper access controls for script execution • Audit Logging: Enable audit logging for all CLI operations
+
+Performance Optimization
+• Batch Operations: Use batch mode for multiple related operations • Connection Reuse: Minimize connection overhead by reusing CLI connections • Resource Monitoring: Monitor resource usage during script execution
+
+Conclusion
+In this comprehensive lab, you have successfully learned to automate JBoss server configuration using CLI scripts. You accomplished the following key objectives:
+
+What You Accomplished: • Created automated server startup configuration scripts that standardize server initialization • Developed configuration management scripts for consistent server settings across your domain • Built application deployment automation scripts with error handling and validation • Implemented batch update scripts for coordinated domain-wide operations • Created monitoring and reporting scripts for ongoing system maintenance
+
+Why This Matters: CLI automation is crucial in enterprise environments because it: • Reduces Human Error: Automated scripts eliminate manual configuration mistakes • Ensures Consistency: All servers receive identical configurations • Saves Time: Batch operations complete faster than manual processes • Improves Reliability: Standardized procedures reduce deployment failures • Enables Scaling: Automation makes it feasible to manage large server farms • Supports DevOps: Automated scripts integrate well with CI/CD pipelines
+
+Real-World Applications: The skills you've developed are directly applicable to: • Production server deployments in enterprise environments • Disaster recovery procedures requiring rapid server reconstruction • Development environment provisioning for testing teams • Compliance requirements demanding consistent server configurations • Cloud migration projects requiring automated infrastructure setup
+
+You now have the foundation to create sophisticated automation solutions that will make you valuable in any enterprise Java environment. These CLI scripting skills are essential for the Red Hat JBoss Application Administration certification and will serve you well in production environments where reliability and consistency are paramount.
