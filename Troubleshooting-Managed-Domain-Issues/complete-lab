@@ -1,0 +1,554 @@
+Lab 20: Troubleshooting Managed Domain Issues
+Objectives
+By the end of this lab, students will be able to:
+
+• Identify and analyze common issues in JBoss EAP managed domain environments • Use built-in logging mechanisms to diagnose domain controller and managed server problems • Interpret JBoss EAP metrics and monitoring data for troubleshooting purposes • Resolve connectivity issues between domain controllers and host controllers • Apply systematic troubleshooting methodologies for managed domain architectures • Configure and optimize logging levels for effective problem diagnosis • Implement corrective actions for common managed domain failures
+
+Prerequisites
+Before starting this lab, students should have:
+
+• Basic understanding of JBoss EAP managed domain architecture • Familiarity with Linux command-line operations • Knowledge of JBoss EAP configuration files and directory structure • Understanding of network connectivity concepts (ports, firewalls, DNS) • Experience with text editors like vi/vim or nano • Basic knowledge of XML configuration files
+
+Lab Environment Setup
+Ready-to-Use Cloud Machines: Al Nafi provides pre-configured Linux-based cloud machines with JBoss EAP already installed. Simply click Start Lab to access your environment - no need to build your own VM or install software.
+
+Your lab environment includes: • CentOS/RHEL 8 Linux system • JBoss EAP 7.4 installed in /opt/jboss-eap • Pre-configured domain controller and host controller setup • Network connectivity tools and utilities
+
+Task 1: Use Logs and Metrics to Troubleshoot Domain Controller and Managed Server Issues
+Subtask 1.1: Understanding JBoss EAP Logging Architecture
+First, let's explore the logging structure in a managed domain environment.
+
+Access your lab environment and open a terminal
+
+Navigate to the JBoss EAP installation directory:
+
+cd /opt/jboss-eap
+ls -la
+Examine the domain directory structure:
+ls -la domain/
+Identify key log locations:
+ls -la domain/log/
+ls -la domain/servers/
+Subtask 1.2: Configuring Enhanced Logging for Troubleshooting
+Start the domain controller (if not already running):
+cd /opt/jboss-eap
+./bin/domain.sh &
+Wait for startup (about 30-60 seconds), then connect to the management CLI**:
+./bin/jboss-cli.sh --connect --controller=localhost:9990
+Check current logging configuration:
+/subsystem=logging:read-resource(recursive=true)
+Create a custom logger for domain troubleshooting:
+/subsystem=logging/logger=org.jboss.as.domain:add(level=DEBUG)
+/subsystem=logging/logger=org.jboss.as.host.controller:add(level=DEBUG)
+/subsystem=logging/logger=org.jboss.as.process.controller:add(level=DEBUG)
+Create a dedicated log file for domain issues:
+/subsystem=logging/file-handler=DOMAIN-DEBUG:add(file={path=domain-debug.log, relative-to=jboss.domain.log.dir}, append=true, autoflush=true)
+/subsystem=logging/logger=org.jboss.as.domain:write-attribute(name=handlers, value=[DOMAIN-DEBUG])
+Exit the CLI:
+exit
+Subtask 1.3: Simulating and Diagnosing Common Domain Issues
+Create a problematic server configuration to simulate issues:
+cd /opt/jboss-eap
+cp domain/configuration/domain.xml domain/configuration/domain.xml.backup
+Edit the domain configuration to introduce a port conflict:
+vi domain/configuration/domain.xml
+Find the socket-binding-group section and modify the management-http port:
+<socket-binding name="management-http" interface="management" port="${jboss.management.http.port:9990}"/>
+Change it to an invalid port:
+
+<socket-binding name="management-http" interface="management" port="99999"/>
+Save and restart the domain:
+pkill -f "domain.sh"
+./bin/domain.sh &
+Monitor the logs for errors:
+tail -f domain/log/host-controller.log
+In another terminal, check the domain debug log:
+tail -f /opt/jboss-eap/domain/log/domain-debug.log
+Subtask 1.4: Analyzing Log Patterns and Error Messages
+Examine common error patterns in the logs:
+grep -i "error" domain/log/host-controller.log | head -10
+grep -i "failed" domain/log/host-controller.log | head -10
+grep -i "exception" domain/log/host-controller.log | head -10
+Look for specific domain-related issues:
+grep -i "domain" domain/log/host-controller.log | tail -20
+grep -i "server" domain/log/host-controller.log | tail -20
+Create a log analysis script:
+cat > analyze_domain_logs.sh << 'EOF'
+#!/bin/bash
+
+LOG_DIR="/opt/jboss-eap/domain/log"
+echo "=== JBoss EAP Domain Log Analysis ==="
+echo "Date: $(date)"
+echo
+
+echo "=== Recent Errors ==="
+grep -i "error" $LOG_DIR/host-controller.log | tail -5
+echo
+
+echo "=== Failed Operations ==="
+grep -i "failed" $LOG_DIR/host-controller.log | tail -5
+echo
+
+echo "=== Server Status Issues ==="
+grep -i "server.*stop\|server.*fail\|server.*error" $LOG_DIR/host-controller.log | tail -5
+echo
+
+echo "=== Connection Issues ==="
+grep -i "connection\|connect" $LOG_DIR/host-controller.log | tail -5
+EOF
+
+chmod +x analyze_domain_logs.sh
+./analyze_domain_logs.sh
+Subtask 1.5: Using JBoss EAP Metrics for Troubleshooting
+Fix the configuration issue first:
+cp domain/configuration/domain.xml.backup domain/configuration/domain.xml
+pkill -f "domain.sh"
+./bin/domain.sh &
+sleep 30
+Connect to CLI and enable metrics:
+./bin/jboss-cli.sh --connect --controller=localhost:9990
+Check server status and metrics:
+:read-children-names(child-type=host)
+/host=master:read-children-names(child-type=server)
+/host=master/server=server-one:read-attribute(name=server-state)
+/host=master/server=server-two:read-attribute(name=server-state)
+Monitor memory usage:
+/host=master/server=server-one/core-service=platform-mbean/type=memory:read-attribute(name=heap-memory-usage)
+Check thread information:
+/host=master/server=server-one/core-service=platform-mbean/type=threading:read-attribute(name=thread-count)
+Create a monitoring script:
+exit
+cat > monitor_domain.sh << 'EOF'
+#!/bin/bash
+
+JBOSS_CLI="/opt/jboss-eap/bin/jboss-cli.sh"
+
+echo "=== JBoss EAP Domain Monitoring ==="
+echo "Timestamp: $(date)"
+echo
+
+# Check host controller status
+echo "=== Host Controller Status ==="
+$JBOSS_CLI --connect --controller=localhost:9990 --command=":read-attribute(name=server-state)" 2>/dev/null
+
+# Check server statuses
+echo "=== Server Status ==="
+$JBOSS_CLI --connect --controller=localhost:9990 --command="/host=master/server=server-one:read-attribute(name=server-state)" 2>/dev/null
+$JBOSS_CLI --connect --controller=localhost:9990 --command="/host=master/server=server-two:read-attribute(name=server-state)" 2>/dev/null
+
+# Check memory usage
+echo "=== Memory Usage ==="
+$JBOSS_CLI --connect --controller=localhost:9990 --command="/host=master/server=server-one/core-service=platform-mbean/type=memory:read-attribute(name=heap-memory-usage)" 2>/dev/null | grep -A 5 "heap-memory-usage"
+EOF
+
+chmod +x monitor_domain.sh
+./monitor_domain.sh
+Task 2: Resolve Connection Issues Between Domain and Host Controllers
+Subtask 2.1: Understanding Domain-Host Controller Communication
+Examine the current domain topology:
+./bin/jboss-cli.sh --connect --controller=localhost:9990
+Check host controller registration:
+:read-children-names(child-type=host)
+/host=master:read-resource
+Examine network interfaces and ports:
+/interface=management:read-resource
+/socket-binding-group=standard-sockets/socket-binding=management-http:read-resource
+exit
+Subtask 2.2: Simulating Connection Issues
+Create a secondary host controller configuration:
+cd /opt/jboss-eap
+mkdir -p domain2/configuration
+cp domain/configuration/host.xml domain2/configuration/host-slave.xml
+Modify the slave host configuration:
+vi domain2/configuration/host-slave.xml
+Update the host name and domain controller reference:
+<host name="slave-host" xmlns="urn:jboss:domain:19.0">
+    <domain-controller>
+        <remote host="localhost" port="9999" username="admin" password="admin123"/>
+    </domain-controller>
+Create a management user for domain authentication:
+./bin/add-user.sh -u admin -p admin123 -r ManagementRealm
+Subtask 2.3: Diagnosing Network Connectivity Issues
+Test network connectivity:
+netstat -tlnp | grep 9990
+telnet localhost 9990
+Check firewall status:
+systemctl status firewalld
+firewall-cmd --list-all
+Create a network diagnostic script:
+cat > diagnose_network.sh << 'EOF'
+#!/bin/bash
+
+echo "=== JBoss EAP Domain Network Diagnostics ==="
+echo "Date: $(date)"
+echo
+
+echo "=== Port Status ==="
+echo "Management HTTP (9990):"
+netstat -tlnp | grep 9990
+echo
+echo "Management HTTPS (9993):"
+netstat -tlnp | grep 9993
+echo
+
+echo "=== Process Status ==="
+ps aux | grep -E "(domain|host-controller)" | grep -v grep
+echo
+
+echo "=== Firewall Status ==="
+if systemctl is-active firewalld >/dev/null 2>&1; then
+    echo "Firewalld is active"
+    firewall-cmd --list-ports
+else
+    echo "Firewalld is not active"
+fi
+echo
+
+echo "=== DNS Resolution ==="
+nslookup localhost
+echo
+
+echo "=== Connectivity Test ==="
+timeout 5 bash -c "</dev/tcp/localhost/9990" && echo "Port 9990 is accessible" || echo "Port 9990 is not accessible"
+EOF
+
+chmod +x diagnose_network.sh
+./diagnose_network.sh
+Subtask 2.4: Resolving Authentication Issues
+Check current management users:
+cat domain/configuration/mgmt-users.properties
+Test authentication:
+./bin/jboss-cli.sh --connect --controller=localhost:9990 --user=admin --password=admin123
+If authentication fails, recreate the user:
+exit
+./bin/add-user.sh -u domainadmin -p SecurePass123 -r ManagementRealm
+Test the new credentials:
+./bin/jboss-cli.sh --connect --controller=localhost:9990 --user=domainadmin --password=SecurePass123
+:whoami
+exit
+Subtask 2.5: Configuring and Testing Host Controller Connections
+Start a slave host controller (simulated):
+cat > start_slave_host.sh << 'EOF'
+#!/bin/bash
+
+JBOSS_HOME="/opt/jboss-eap"
+HOST_CONFIG="domain2/configuration/host-slave.xml"
+
+echo "Starting slave host controller..."
+echo "Configuration: $HOST_CONFIG"
+
+# Create log directory
+mkdir -p domain2/log
+
+# Start the host controller
+$JBOSS_HOME/bin/domain.sh \
+    --host-config=$HOST_CONFIG \
+    -Djboss.domain.base.dir=$JBOSS_HOME/domain2 \
+    -Djboss.host.name=slave-host \
+    -Djboss.management.http.port=9991 &
+
+echo "Slave host controller started with PID: $!"
+echo "Logs available in: domain2/log/"
+EOF
+
+chmod +x start_slave_host.sh
+Create a connection testing script:
+cat > test_domain_connections.sh << 'EOF'
+#!/bin/bash
+
+JBOSS_CLI="/opt/jboss-eap/bin/jboss-cli.sh"
+
+echo "=== Domain Controller Connection Test ==="
+echo "Testing master domain controller..."
+
+# Test master connection
+if $JBOSS_CLI --connect --controller=localhost:9990 --command=":read-attribute(name=server-state)" >/dev/null 2>&1; then
+    echo "✓ Master domain controller is accessible"
+    
+    # Get host information
+    echo "=== Registered Hosts ==="
+    $JBOSS_CLI --connect --controller=localhost:9990 --command=":read-children-names(child-type=host)" 2>/dev/null
+    
+    # Get server information
+    echo "=== Server Status ==="
+    $JBOSS_CLI --connect --controller=localhost:9990 --command="/host=master:read-children-names(child-type=server)" 2>/dev/null
+    
+else
+    echo "✗ Master domain controller is not accessible"
+    echo "Checking common issues..."
+    
+    # Check if process is running
+    if pgrep -f "domain.sh" >/dev/null; then
+        echo "✓ Domain process is running"
+    else
+        echo "✗ Domain process is not running"
+    fi
+    
+    # Check port
+    if netstat -tlnp | grep -q ":9990"; then
+        echo "✓ Port 9990 is listening"
+    else
+        echo "✗ Port 9990 is not listening"
+    fi
+fi
+EOF
+
+chmod +x test_domain_connections.sh
+./test_domain_connections.sh
+Subtask 2.6: Implementing Connection Recovery Procedures
+Create a domain recovery script:
+cat > recover_domain.sh << 'EOF'
+#!/bin/bash
+
+JBOSS_HOME="/opt/jboss-eap"
+LOG_FILE="/tmp/domain_recovery.log"
+
+echo "=== JBoss EAP Domain Recovery Procedure ===" | tee $LOG_FILE
+echo "Started at: $(date)" | tee -a $LOG_FILE
+echo
+
+# Function to log messages
+log_message() {
+    echo "$1" | tee -a $LOG_FILE
+}
+
+# Step 1: Stop all domain processes
+log_message "Step 1: Stopping all domain processes..."
+pkill -f "domain.sh"
+sleep 5
+
+# Step 2: Check for remaining processes
+if pgrep -f "domain.sh" >/dev/null; then
+    log_message "Warning: Some processes still running, forcing termination..."
+    pkill -9 -f "domain.sh"
+    sleep 2
+fi
+
+# Step 3: Backup current configuration
+log_message "Step 2: Backing up current configuration..."
+cp $JBOSS_HOME/domain/configuration/domain.xml $JBOSS_HOME/domain/configuration/domain.xml.recovery.$(date +%Y%m%d_%H%M%S)
+cp $JBOSS_HOME/domain/configuration/host.xml $JBOSS_HOME/domain/configuration/host.xml.recovery.$(date +%Y%m%d_%H%M%S)
+
+# Step 4: Clear temporary files
+log_message "Step 3: Clearing temporary files..."
+rm -rf $JBOSS_HOME/domain/tmp/*
+rm -rf $JBOSS_HOME/domain/data/content/*
+
+# Step 5: Start domain controller
+log_message "Step 4: Starting domain controller..."
+cd $JBOSS_HOME
+./bin/domain.sh > /tmp/domain_startup.log 2>&1 &
+DOMAIN_PID=$!
+
+# Step 6: Wait for startup and verify
+log_message "Step 5: Waiting for domain controller startup..."
+sleep 30
+
+if ./bin/jboss-cli.sh --connect --controller=localhost:9990 --command=":read-attribute(name=server-state)" >/dev/null 2>&1; then
+    log_message "✓ Domain controller started successfully"
+    log_message "✓ Management interface is accessible"
+    
+    # Check server status
+    SERVER_STATUS=$(./bin/jboss-cli.sh --connect --controller=localhost:9990 --command="/host=master/server=server-one:read-attribute(name=server-state)" 2>/dev/null | grep "result" | cut -d'"' -f4)
+    log_message "Server-one status: $SERVER_STATUS"
+    
+else
+    log_message "✗ Domain controller failed to start properly"
+    log_message "Check startup log: /tmp/domain_startup.log"
+    log_message "Check domain log: $JBOSS_HOME/domain/log/host-controller.log"
+fi
+
+log_message "Recovery procedure completed at: $(date)"
+EOF
+
+chmod +x recover_domain.sh
+Test the recovery procedure:
+# First, let's simulate a problem by stopping the domain
+pkill -f "domain.sh"
+sleep 5
+
+# Now run the recovery
+./recover_domain.sh
+
+# Check the results
+cat /tmp/domain_recovery.log
+Subtask 2.7: Creating Monitoring and Alerting Scripts
+Create a comprehensive monitoring script:
+cat > domain_health_monitor.sh << 'EOF'
+#!/bin/bash
+
+JBOSS_HOME="/opt/jboss-eap"
+JBOSS_CLI="$JBOSS_HOME/bin/jboss-cli.sh"
+LOG_FILE="/var/log/domain_health.log"
+ALERT_THRESHOLD_MEMORY=80
+ALERT_THRESHOLD_THREADS=500
+
+# Create log file if it doesn't exist
+touch $LOG_FILE
+
+# Function to log with timestamp
+log_with_timestamp() {
+    echo "[$(date '+%Y-%m-%d %H:%M:%S')] $1" >> $LOG_FILE
+}
+
+# Function to check domain controller health
+check_domain_controller() {
+    if $JBOSS_CLI --connect --controller=localhost:9990 --command=":read-attribute(name=server-state)" >/dev/null 2>&1; then
+        echo "✓ Domain Controller: HEALTHY"
+        log_with_timestamp "Domain Controller: HEALTHY"
+        return 0
+    else
+        echo "✗ Domain Controller: UNHEALTHY"
+        log_with_timestamp "ALERT: Domain Controller: UNHEALTHY"
+        return 1
+    fi
+}
+
+# Function to check server health
+check_server_health() {
+    local server_name=$1
+    local server_state=$($JBOSS_CLI --connect --controller=localhost:9990 --command="/host=master/server=$server_name:read-attribute(name=server-state)" 2>/dev/null | grep "result" | cut -d'"' -f4)
+    
+    if [ "$server_state" = "running" ]; then
+        echo "✓ Server $server_name: RUNNING"
+        log_with_timestamp "Server $server_name: RUNNING"
+        
+        # Check memory usage
+        local memory_info=$($JBOSS_CLI --connect --controller=localhost:9990 --command="/host=master/server=$server_name/core-service=platform-mbean/type=memory:read-attribute(name=heap-memory-usage)" 2>/dev/null)
+        local used_memory=$(echo "$memory_info" | grep '"used"' | cut -d'=' -f2 | tr -d 'L,')
+        local max_memory=$(echo "$memory_info" | grep '"max"' | cut -d'=' -f2 | tr -d 'L,')
+        
+        if [ -n "$used_memory" ] && [ -n "$max_memory" ] && [ "$max_memory" -gt 0 ]; then
+            local memory_percent=$((used_memory * 100 / max_memory))
+            echo "  Memory Usage: ${memory_percent}%"
+            
+            if [ $memory_percent -gt $ALERT_THRESHOLD_MEMORY ]; then
+                echo "  ⚠ HIGH MEMORY USAGE ALERT"
+                log_with_timestamp "ALERT: Server $server_name high memory usage: ${memory_percent}%"
+            fi
+        fi
+        
+        return 0
+    else
+        echo "✗ Server $server_name: $server_state"
+        log_with_timestamp "ALERT: Server $server_name: $server_state"
+        return 1
+    fi
+}
+
+# Main monitoring function
+main() {
+    echo "=== JBoss EAP Domain Health Check ==="
+    echo "Timestamp: $(date)"
+    echo
+    
+    # Check domain controller
+    if ! check_domain_controller; then
+        echo "Domain controller is down - cannot check servers"
+        exit 1
+    fi
+    
+    echo
+    echo "=== Server Health ==="
+    
+    # Get list of servers
+    local servers=$($JBOSS_CLI --connect --controller=localhost:9990 --command="/host=master:read-children-names(child-type=server)" 2>/dev/null | grep -o '"[^"]*"' | tr -d '"')
+    
+    for server in $servers; do
+        check_server_health "$server"
+    done
+    
+    echo
+    echo "=== Network Connectivity ==="
+    if netstat -tlnp | grep -q ":9990"; then
+        echo "✓ Management port 9990: LISTENING"
+    else
+        echo "✗ Management port 9990: NOT LISTENING"
+        log_with_timestamp "ALERT: Management port 9990 not listening"
+    fi
+    
+    echo
+    echo "Health check completed. Detailed logs: $LOG_FILE"
+}
+
+# Run the monitoring
+main
+EOF
+
+chmod +x domain_health_monitor.sh
+./domain_health_monitor.sh
+Set up automated monitoring (optional):
+# Add to crontab for regular monitoring
+echo "*/5 * * * * /opt/jboss-eap/domain_health_monitor.sh > /dev/null 2>&1" | crontab -
+Troubleshooting Common Issues
+Issue 1: Domain Controller Won't Start
+Symptoms: Domain controller fails to start, management interface not accessible
+
+Diagnosis Steps:
+
+# Check for port conflicts
+netstat -tlnp | grep 9990
+lsof -i :9990
+
+# Check configuration syntax
+./bin/jboss-cli.sh --file=domain/configuration/domain.xml --validate
+
+# Review startup logs
+tail -50 domain/log/host-controller.log
+Resolution:
+
+# Kill conflicting processes
+pkill -f "domain.sh"
+
+# Fix configuration if needed
+cp domain/configuration/domain.xml.backup domain/configuration/domain.xml
+
+# Restart domain
+./bin/domain.sh &
+Issue 2: Managed Servers Not Starting
+Symptoms: Domain controller starts but managed servers remain stopped
+
+Diagnosis Steps:
+
+# Check server configuration
+./bin/jboss-cli.sh --connect --command="/host=master/server=server-one:read-resource"
+
+# Check server logs
+ls -la domain/servers/server-one/log/
+tail -50 domain/servers/server-one/log/server.log
+Resolution:
+
+# Start servers manually
+./bin/jboss-cli.sh --connect --command="/host=master/server=server-one:start"
+
+# Check for resource conflicts
+./bin/jboss-cli.sh --connect --command="/socket-binding-group=standard-sockets:read-resource(recursive=true)"
+Issue 3: Authentication Failures
+Symptoms: Cannot connect to management interface, authentication errors
+
+Diagnosis Steps:
+
+# Check management users
+cat domain/configuration/mgmt-users.properties
+
+# Test authentication
+./bin/jboss-cli.sh --connect --user=admin --password=wrongpass
+Resolution:
+
+# Recreate management user
+./bin/add-user.sh -u admin -p newpassword -r ManagementRealm
+
+# Test new credentials
+./bin/jboss-cli.sh --connect --user=admin --password=newpassword
+Conclusion
+In this comprehensive lab, you have successfully learned how to troubleshoot managed domain issues in JBoss EAP environments. You have accomplished the following key objectives:
+
+Technical Skills Developed: • Log Analysis: You learned to configure and analyze JBoss EAP logs to identify domain controller and managed server issues • Metrics Monitoring: You implemented monitoring solutions to track server health, memory usage, and performance metrics • Connection Troubleshooting: You diagnosed and resolved connectivity issues between domain and host controllers • Systematic Problem-Solving: You applied structured troubleshooting methodologies to identify root causes
+
+Practical Tools Created: • Automated Monitoring Scripts: Scripts for continuous health monitoring and alerting • Diagnostic Utilities: Tools for network connectivity testing and log analysis • Recovery Procedures: Automated recovery scripts for common failure scenarios • Configuration Management: Backup and restore procedures for domain configurations
+
+Real-World Applications: This lab prepares you for production environments where managed domain issues can impact business operations. The troubleshooting skills and automated tools you've developed will help you: • Quickly identify and resolve domain controller failures • Proactively monitor managed server health • Minimize downtime through systematic problem resolution • Maintain high availability in enterprise JBoss EAP deployments
+
+Next Steps: Consider exploring advanced topics such as: • Implementing clustered domain controllers for high availability • Setting up centralized logging with ELK stack integration • Configuring automated failover mechanisms • Developing custom monitoring dashboards
+
+The troubleshooting methodologies and scripts you've created in this lab form a solid foundation for managing complex JBoss EAP managed domain environments in production settings.
