@@ -1,0 +1,241 @@
+Lab: Load Balancing with JBoss EAP Standalone Servers and Apache mod_cluster
+Objectives
+By the end of this lab, students will be able to:
+
+Configure two JBoss EAP standalone server instances to run simultaneously on different port offsets
+Verify and configure Apache HTTP Server with mod_cluster to load balance across both instances
+Deploy a session-aware test application and confirm traffic distribution and session affinity
+Test basic failover by stopping one server and confirming the load balancer correctly routes around it
+Prerequisites
+Before starting this lab, students should have:
+
+Basic understanding of JBoss EAP server administration
+Familiarity with Linux command line operations
+Basic understanding of HTTP and TCP/IP networking concepts
+Experience with a text editor such as vi/vim or nano
+Lab Environment: This lab assumes a Linux machine (CentOS/RHEL/Fedora family) with root or sudo access, and JBoss EAP 7.4 (or a compatible WildFly distribution) already extracted to /opt/jboss-eap-7.4. All other tools are installed explicitly in the steps below â do not assume anything is pre-installed.
+
+Set an environment variable to reference the install path throughout this lab:
+
+export EAP_HOME=/opt/jboss-eap-7.4
+echo "EAP_HOME is $EAP_HOME"
+ls $EAP_HOME/bin/standalone.sh
+Expected result: the ls command prints the path to standalone.sh with no "No such file or directory" error. If it fails, adjust EAP_HOME to your actual installation path before continuing.
+
+Task 1: Run Two JBoss EAP Standalone Servers and Deploy a Test Application
+We will use the standalone mode with the full-ha profile, running a second instance with a port offset. This is simpler and more reliable than editing a domain configuration by hand, and it is fully supported by the standard standalone.sh script.
+
+Step 1: Prepare two standalone configurations
+Copy the existing standalone-full-ha.xml so each instance has its own file, and create a dedicated data/log directory for the second instance so the two servers never collide on disk.
+
+cp $EAP_HOME/standalone/configuration/standalone-full-ha.xml \
+   $EAP_HOME/standalone/configuration/standalone-full-ha-node2.xml
+
+mkdir -p /opt/jboss-eap-7.4-node2
+cp -r $EAP_HOME/standalone /opt/jboss-eap-7.4-node2/standalone
+Deliverable: two independent standalone directory trees exist, so each server instance has isolated data, deployments, and logs.
+
+Expected result: ls /opt/jboss-eap-7.4-node2/standalone/configuration/ shows standalone-full-ha.xml and standalone-full-ha-node2.xml among other files.
+
+Step 2: Start server one (node1) on default ports
+cd $EAP_HOME
+nohup ./bin/standalone.sh -c standalone-full-ha.xml \
+  -Djboss.node.name=node1 \
+  -Djboss.server.name=server-one \
+  > /tmp/node1.log 2>&1 &
+
+sleep 20
+tail -n 20 /tmp/node1.log
+Expected result: the log tail includes a line similar to WFLYSRV0025: JBoss EAP ... started with no ERROR lines about port binding failures.
+
+Step 3: Start server two (node2) with a port offset
+cd /opt/jboss-eap-7.4-node2
+nohup ./standalone/../bin/standalone.sh -c standalone-full-ha-node2.xml \
+  -Djboss.node.name=node2 \
+  -Djboss.server.name=server-two \
+  -Djboss.socket.binding.port-offset=100 \
+  > /tmp/node2.log 2>&1 &
+
+sleep 20
+tail -n 20 /tmp/node2.log
+Note: since standalone.sh lives only under $EAP_HOME/bin, the command above calls it directly via ../bin/standalone.sh while pointing -c at the copied configuration in the node2 tree. Confirm both processes are alive:
+
+ps -ef | grep standalone.sh | grep -v grep
+Expected result: two java processes are running, one with port-offset=100 in its command line arguments, and /tmp/node2.log shows a successful startup message with no port conflicts. Node1 management console listens on 9990, node2 on 10090 (9990 + 100).
+
+Step 4: Deploy the sample application to both servers
+Create the application source with session replication correctly enabled via <distributable/> and an infinispan cache reference in jboss-web.xml.
+
+mkdir -p /tmp/sample-app/WEB-INF
+
+cat > /tmp/sample-app/WEB-INF/web.xml << 'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<web-app xmlns="http://xmlns.jcp.org/xml/ns/javaee"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://xmlns.jcp.org/xml/ns/javaee
+         http://xmlns.jcp.org/xml/ns/javaee/web-app_3_1.xsd"
+         version="3.1">
+    <display-name>Load Balancer Test App</display-name>
+    <distributable/>
+</web-app>
+EOF
+
+cat > /tmp/sample-app/WEB-INF/jboss-web.xml << 'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<jboss-web>
+    <replication-config>
+        <cache-name>web</cache-name>
+    </replication-config>
+</jboss-web>
+EOF
+
+cat > /tmp/sample-app/index.jsp << 'EOF'
+<%@ page import="java.util.Date" %>
+<html>
+<head><title>Load Balancer Test</title></head>
+<body>
+    <h1>JBoss EAP Load Balancer Test</h1>
+    <p><strong>Server Name:</strong> <%= System.getProperty("jboss.server.name") %></p>
+    <p><strong>Node Name:</strong> <%= System.getProperty("jboss.node.name") %></p>
+    <p><strong>Session ID:</strong> <%= session.getId() %></p>
+    <p><strong>Request Time:</strong> <%= new Date() %></p>
+</body>
+</html>
+EOF
+
+cd /tmp
+jar -cf sample-app.war -C sample-app/ .
+jar -tf sample-app.war
+Expected result: jar -tf lists WEB-INF/web.xml, WEB-INF/jboss-web.xml, and index.jsp.
+
+Deploy the same WAR to both running servers using the CLI, connecting to each server's own management port:
+
+$EAP_HOME/bin/jboss-cli.sh --connect --controller=localhost:9990 \
+  --command="deploy /tmp/sample-app.war"
+
+$EAP_HOME/bin/jboss-cli.sh --connect --controller=localhost:10090 \
+  --command="deploy /tmp/sample-app.war"
+Expected result: both commands print "outcome" => "success". Confirm each server serves the app directly:
+
+curl -s http://localhost:8080/sample-app/
+curl -s http://localhost:8180/sample-app/
+Expected result: both return HTML containing Server Name: server-one and Server Name: server-two respectively (port 8080 is node1's default HTTP port, 8180 is node1's + the 100 offset for node2).
+
+Task 1 deliverable: Two independently running JBoss EAP standalone servers, each serving the same distributable WAR on its own HTTP port, confirmed by direct curl requests showing distinct Server Name values.
+
+Task 2: Load Balance Traffic with Apache HTTP Server and mod_cluster
+Step 1: Install Apache and verify mod_cluster module availability
+Install Apache HTTP Server first, then explicitly check whether mod_cluster native modules are present before writing any configuration that depends on them.
+
+sudo yum install -y httpd || sudo dnf install -y httpd
+sudo systemctl start httpd
+sudo systemctl enable httpd
+
+ls /etc/httpd/modules/ | grep -i cluster
+Expected result: the ls command lists files such as mod_proxy_cluster.so and mod_manager.so. If these files are not present (common on stock CentOS/RHEL, since mod_cluster is typically shipped through the JBoss "native" connectors package rather than the base OS repos), stop here and use the alternative in Step 2 below instead of Step 3.
+
+Step 2: Alternative â configure Apache as a plain reverse proxy load balancer
+If mod_cluster modules are not available in your environment, use Apache's built-in mod_proxy_balancer, which ships with every standard Apache installation and requires no extra native modules. This achieves the same learning objective (HTTP load balancing with session affinity) using tools guaranteed to exist.
+
+sudo bash -c 'cat > /etc/httpd/conf.d/loadbalancer.conf' << 'EOF'
+LoadModule proxy_module modules/mod_proxy.so
+LoadModule proxy_http_module modules/mod_proxy_http.so
+LoadModule proxy_balancer_module modules/mod_proxy_balancer.so
+LoadModule lbmethod_byrequests_module modules/mod_lbmethod_byrequests.so
+LoadModule headers_module modules/mod_headers.so
+
+<Proxy "balancer://eapcluster">
+    BalancerMember "http://127.0.0.1:8080" route=server-one
+    BalancerMember "http://127.0.0.1:8180" route=server-two
+    ProxySet stickysession=JSESSIONID
+</Proxy>
+
+ProxyPreserveHost On
+ProxyPass "/sample-app" "balancer://eapcluster/sample-app"
+ProxyPassReverse "/sample-app" "balancer://eapcluster/sample-app"
+
+<Location "/balancer-manager">
+    SetHandler balancer-manager
+    Require ip 127.0.0.1
+</Location>
+EOF
+
+sudo apachectl configtest
+sudo systemctl restart httpd
+Expected result: apachectl configtest prints Syntax OK. If your environment does have working mod_cluster modules from Step 1, you may use mod_cluster's EnableMCPMReceive/ProxyPass balancer:// configuration instead, following your distribution's mod_cluster documentation â the rest of this lab's tests work identically against either configuration since both expose the app at /sample-app on port 80.
+
+Note on route matching: route=server-one and route=server-two must match the JBoss jvm-route values. Since we did not set an explicit jvm-route, Undertow/mod_proxy uses the -Djboss.node.name value we already set (node1/node2) for routing when combined with ProxySet stickysession=JSESSIONID|jsessionid. To keep this simple and guaranteed correct, update the BalancerMember lines to route by node1/node2 instead:
+
+sudo sed -i 's/route=server-one/route=node1/' /etc/httpd/conf.d/loadbalancer.conf
+sudo sed -i 's/route=server-two/route=node2/' /etc/httpd/conf.d/loadbalancer.conf
+sudo systemctl restart httpd
+Step 3: Verify traffic distribution
+for i in $(seq 1 10); do
+  curl -s http://localhost/sample-app/ | grep "Server Name"
+done
+Expected result: over the 10 requests you see a mix of server-one and server-two in the output, confirming both backends are receiving traffic (exact ratio may vary since no cookie is sent yet).
+
+Now confirm session affinity works by reusing a cookie jar across repeated requests:
+
+rm -f /tmp/cookies.txt
+for i in $(seq 1 5); do
+  curl -s -c /tmp/cookies.txt -b /tmp/cookies.txt http://localhost/sample-app/ | grep -E "Server Name|Session ID"
+done
+Expected result: all 5 requests report the same Server Name and the same Session ID, proving the sticky session (stickysession=JSESSIONID) is keeping the client pinned to one backend.
+
+Task 2 deliverable: A working Apache load balancer at http://localhost/sample-app/ that distributes fresh (cookie-less) requests across both JBoss servers and keeps a single client (with cookies) pinned to one server for session affinity.
+
+Step 4: Test basic failover
+Stop node2 and confirm Apache automatically routes all traffic to node1 without returning errors to the client.
+
+kill $(ps -ef | grep "jboss.node.name=node2" | grep -v grep | awk '{print $2}')
+sleep 15
+
+for i in $(seq 1 10); do
+  curl -s http://localhost/sample-app/ | grep "Server Name"
+done
+Expected result: all 10 requests now show Server Name: server-one, and none of the curl commands return empty output or connection errors â Apache detected node2 is down and routed every request to the remaining healthy backend.
+
+Confirm the balancer manager shows node2 as unreachable:
+
+curl -s http://localhost/balancer-manager | grep -A 3 "node2"
+Expected result: the output shows the node2 BalancerMember with a status indicating it is in error/disabled state (e.g. Status: ... Err), confirming Apache's health detection correctly identified the failure.
+
+Task 2 deliverable (failover): A demonstrated failover where killing one backend JBoss process results in 100% of subsequent requests being served by the surviving node, with no failed client requests.
+
+Expected Outcomes
+Two independently running JBoss EAP standalone instances serving the same distributable web application
+A functioning Apache HTTP Server load balancer that distributes requests across both instances and maintains session affinity via cookies
+A verified failover scenario where stopping one backend results in all traffic being served correctly by the remaining backend with zero failed requests
+Troubleshooting
+Issue 1: Second server fails to start with "Address already in use"
+
+Error message: java.net.BindException: Address already in use in /tmp/node2.log
+
+Fix: confirm the port offset was actually applied and no other process is bound to the base ports:
+
+sudo ss -tlnp | grep -E ':8080|:8180|:9990|:10090'
+If node2 is missing the offset, restart it explicitly including -Djboss.socket.binding.port-offset=100 as shown in Task 1, Step 3.
+
+Issue 2: apachectl configtest fails with "Cannot load modules/mod_proxy_balancer.so"
+
+Error message: Cannot load modules/mod_proxy_balancer.so into server: ... cannot open shared object file
+
+Fix: the module is disabled or missing from the base install; enable it via the distro's module loading config instead of loading it manually:
+
+grep -r "mod_proxy_balancer" /etc/httpd/conf.modules.d/
+sudo yum reinstall -y httpd
+Remove the duplicate LoadModule proxy_balancer_module line from loadbalancer.conf if it is already loaded by /etc/httpd/conf.modules.d/00-proxy.conf, then rerun apachectl configtest.
+
+Issue 3: All requests always go to the same server even without cookies
+
+Error message: no error, but Server Name never changes across fresh curl calls with no cookie jar
+
+Fix: confirm stickysession is not accidentally being triggered by a stray cookie, and check the balancer state:
+
+curl -s http://localhost/balancer-manager | grep -E "node1|node2|Status"
+If one BalancerMember shows a Dis/Err status, restart the corresponding JBoss instance and restart Apache:
+
+sudo systemctl restart httpd
+Conclusion
+In this lab, students stood up two independent JBoss EAP standalone server instances sharing a single distributable web application, then placed Apache HTTP Server in front of them as a reverse proxy load balancer with sticky sessions enabled. Along the way, students verified that fresh requests are distributed across both backends, that a client with a session cookie remains pinned to a single server, and that killing one backend causes Apache to correctly and immediately redirect all traffic to the surviving server with no failed requests. These are the core mechanics behind production load-balanced JBoss EAP deployments: multiple stateless-entry-point servers, a proxy layer that understands session affinity, and observable failover behavior that can be verified with simple HTTP tools rather than specialized infrastructure.
