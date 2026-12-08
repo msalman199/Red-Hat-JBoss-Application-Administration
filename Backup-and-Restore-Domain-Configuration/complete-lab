@@ -1,0 +1,477 @@
+Lab 19: Backup and Restore Domain Configuration
+Objectives
+By the end of this lab, students will be able to:
+
+Understand the importance of backing up JBoss EAP domain configurations
+Create comprehensive backups of domain controller configurations and deployments
+Perform complete restore operations to recover a domain instance
+Verify the integrity and functionality of restored domain environments
+Implement best practices for domain backup, disaster recovery, and health verification
+Prerequisites
+Before starting this lab, students should have:
+
+Basic understanding of Linux command line operations
+Familiarity with JBoss EAP domain mode concepts (domain controller, host controller, server groups)
+Knowledge of file system navigation and permissions
+Understanding of XML configuration files
+Previous experience with JBoss EAP administration tasks
+Ready-to-Use Cloud Machines: Al Nafi provides Linux-based cloud machines with JBoss EAP pre-installed. Simply click Start Lab to begin - no need to build your own VM or install software.
+
+Your lab environment includes:
+
+CentOS/RHEL 8 Linux system
+JBoss EAP 7.4 installed in /opt/jboss-eap
+Domain controller and host controller configurations
+A jboss service account with ownership of /opt/jboss-eap
+No additional package installation is required. If you are running this lab outside the provided environment, ensure JBoss EAP 7.4 is installed at /opt/jboss-eap and that a jboss OS user exists with permissions on that directory.
+
+Task 1: Backup Domain Configuration and Deployments
+Subtask 1.1: Prepare the Domain Environment
+Start the domain controller:
+cd /opt/jboss-eap
+sudo -u jboss ./bin/domain.sh &
+sleep 20
+Verify the domain is running:
+ps aux | grep domain.sh
+curl -s http://localhost:9990/management --connect-timeout 5
+Confirm CLI connectivity:
+./bin/jboss-cli.sh --connect --controller=localhost:9990 --command="version"
+Deliverable: The ps command shows a running Java process for the domain, and the CLI version command returns the JBoss EAP release string without a connection error.
+
+Subtask 1.2: Create Sample Configuration and a Deployment
+Add a custom system property and datasource:
+./bin/jboss-cli.sh --connect --controller=localhost:9990 << 'EOF'
+/system-property=lab.backup.test:add(value="backup-test-value")
+/profile=default/subsystem=datasources/data-source=TestDS:add(jndi-name=java:jboss/datasources/TestDS,driver-name=h2,connection-url=jdbc:h2:mem:test;DB_CLOSE_DELAY=-1;DB_CLOSE_ON_EXIT=FALSE,user-name=sa,password=sa)
+/profile=default/subsystem=datasources/data-source=TestDS:enable
+EOF
+Build a minimal test application:
+mkdir -p /tmp/test-app/WEB-INF
+
+cat > /tmp/test-app/WEB-INF/web.xml << 'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<web-app xmlns="http://java.sun.com/xml/ns/javaee"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://java.sun.com/xml/ns/javaee
+         http://java.sun.com/xml/ns/javaee/web-app_3_0.xsd"
+         version="3.0">
+    <display-name>Test Backup App</display-name>
+</web-app>
+EOF
+
+cat > /tmp/test-app/index.html << 'EOF'
+<!DOCTYPE html>
+<html>
+<head><title>Test Backup Application</title></head>
+<body>
+<h1>Test Application for Backup Lab</h1>
+<p>This application is used to test backup and restore functionality.</p>
+</body>
+</html>
+EOF
+
+cd /tmp
+jar -cvf test-app.war -C test-app/ .
+Deploy the application to the domain:
+/opt/jboss-eap/bin/jboss-cli.sh --connect --controller=localhost:9990 \
+  --command="deploy /tmp/test-app.war --server-groups=main-server-group"
+Deliverable: Running /opt/jboss-eap/bin/jboss-cli.sh --connect --command="deployment-info" lists test-app.war with a status of OK, and the system property and TestDS datasource both exist (verify with :read-resource commands on each).
+
+Subtask 1.3: Create a Comprehensive Domain Backup
+Create the backup directory structure:
+BACKUP_DATE=$(date +%Y%m%d_%H%M%S)
+BACKUP_DIR="/opt/jboss-backups/domain_backup_${BACKUP_DATE}"
+sudo mkdir -p ${BACKUP_DIR}/{configuration,deployments,data,logs}
+echo "Backup target: ${BACKUP_DIR}"
+Back up configuration, deployments, data, and logs:
+sudo cp -r /opt/jboss-eap/domain/configuration/* ${BACKUP_DIR}/configuration/
+sudo cp -r /opt/jboss-eap/domain/content ${BACKUP_DIR}/deployments/
+sudo cp -r /opt/jboss-eap/domain/data ${BACKUP_DIR}/data/
+sudo cp -r /opt/jboss-eap/domain/log/* ${BACKUP_DIR}/logs/
+Write backup metadata:
+sudo tee ${BACKUP_DIR}/backup_info.txt << EOF
+JBoss EAP Domain Backup Information
+===================================
+Backup Date: $(date)
+Backup Location: ${BACKUP_DIR}
+System Information: $(uname -a)
+Backup Type: Full Domain Backup
+Created by: $(whoami)
+
+Contents:
+- configuration/: Domain and host configuration files
+- deployments/: Application deployments and content repository
+- data/: Runtime data and persistent information
+- logs/: Log files at time of backup
+EOF
+Archive and verify the backup:
+cd /opt/jboss-backups
+sudo tar -czf "domain_backup_${BACKUP_DATE}.tar.gz" "domain_backup_${BACKUP_DATE}/"
+sudo tar -tzf "domain_backup_${BACKUP_DATE}.tar.gz" | head -20
+sudo chown -R jboss:jboss /opt/jboss-backups/
+Deliverable: /opt/jboss-backups/domain_backup_${BACKUP_DATE}.tar.gz exists, tar -tzf lists configuration/, deployments/, data/, logs/, and backup_info.txt inside the archive.
+
+Subtask 1.4: Wrap the Backup in a Reusable Script
+sudo tee /opt/jboss-eap/bin/domain-backup.sh << 'EOF'
+#!/bin/bash
+set -e
+
+JBOSS_HOME="/opt/jboss-eap"
+BACKUP_BASE_DIR="/opt/jboss-backups"
+BACKUP_NAME="${1:-domain_backup_$(date +%Y%m%d_%H%M%S)}"
+BACKUP_DIR="${BACKUP_BASE_DIR}/${BACKUP_NAME}"
+
+GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
+NC='\033[0m'
+
+echo -e "${GREEN}Starting JBoss EAP Domain Backup...${NC}"
+
+mkdir -p "${BACKUP_DIR}"/{configuration,deployments,data,logs}
+
+echo "Backing up configuration files..."
+cp -r "${JBOSS_HOME}/domain/configuration/"* "${BACKUP_DIR}/configuration/" 2>/dev/null || true
+
+echo "Backing up deployments..."
+if [ -d "${JBOSS_HOME}/domain/content" ]; then
+    cp -r "${JBOSS_HOME}/domain/content" "${BACKUP_DIR}/deployments/"
+fi
+
+echo "Backing up data..."
+if [ -d "${JBOSS_HOME}/domain/data" ]; then
+    cp -r "${JBOSS_HOME}/domain/data" "${BACKUP_DIR}/"
+fi
+
+echo "Backing up logs..."
+if [ -d "${JBOSS_HOME}/domain/log" ]; then
+    cp -r "${JBOSS_HOME}/domain/log" "${BACKUP_DIR}/logs/"
+fi
+
+cat > "${BACKUP_DIR}/backup_info.txt" << METADATA
+JBoss EAP Domain Backup Information
+===================================
+Backup Date: $(date)
+Backup Name: ${BACKUP_NAME}
+Backup Location: ${BACKUP_DIR}
+System Information: $(uname -a)
+Backup Type: Full Domain Backup
+Created by: $(whoami)
+Script Version: 1.0
+METADATA
+
+echo "Creating compressed archive..."
+cd "${BACKUP_BASE_DIR}"
+tar -czf "${BACKUP_NAME}.tar.gz" "${BACKUP_NAME}/"
+
+BACKUP_SIZE=$(du -sh "${BACKUP_DIR}" | cut -f1)
+ARCHIVE_SIZE=$(du -sh "${BACKUP_NAME}.tar.gz" | cut -f1)
+
+echo -e "${GREEN}Backup completed successfully!${NC}"
+echo "Backup directory: ${BACKUP_DIR}"
+echo "Backup archive: ${BACKUP_BASE_DIR}/${BACKUP_NAME}.tar.gz"
+echo "Backup size: ${BACKUP_SIZE}"
+echo "Archive size: ${ARCHIVE_SIZE}"
+
+chown -R jboss:jboss "${BACKUP_BASE_DIR}"
+echo -e "${GREEN}Backup process finished.${NC}"
+EOF
+
+sudo chmod +x /opt/jboss-eap/bin/domain-backup.sh
+sudo chown jboss:jboss /opt/jboss-eap/bin/domain-backup.sh
+Test it:
+
+sudo -u jboss /opt/jboss-eap/bin/domain-backup.sh test_backup
+ls -la /opt/jboss-backups/
+Deliverable: The script prints "Backup process finished." and /opt/jboss-backups/test_backup.tar.gz is present alongside the test_backup/ directory.
+
+Task 2: Restore the Domain from Backup
+Subtask 2.1: Simulate a Failure and Clear the Domain
+Shut down the domain gracefully:
+/opt/jboss-eap/bin/jboss-cli.sh --connect --controller=localhost:9990 --command="shutdown --restart=false"
+sleep 10
+ps aux | grep domain.sh
+Preserve a safety copy, then wipe the working domain directory (simulating a lost or corrupted instance):
+sudo cp -r /opt/jboss-eap/domain /opt/jboss-eap/domain.original.backup
+
+sudo rm -rf /opt/jboss-eap/domain/configuration/*
+sudo rm -rf /opt/jboss-eap/domain/content/*
+sudo rm -rf /opt/jboss-eap/domain/data/*
+sudo rm -rf /opt/jboss-eap/domain/log/*
+Deliverable: /opt/jboss-eap/domain/configuration/ is empty and /opt/jboss-eap/domain.original.backup/ contains the pre-wipe copy of the domain directory.
+
+Subtask 2.2: Restore from the Backup Archive
+Locate and extract the most recent backup:
+LATEST_BACKUP=$(ls -t /opt/jboss-backups/*.tar.gz | head -1)
+echo "Restoring from: ${LATEST_BACKUP}"
+
+cd /opt/jboss-backups
+sudo tar -xzf "${LATEST_BACKUP}"
+
+BACKUP_DIR=$(ls -td /opt/jboss-backups/domain_backup_* /opt/jboss-backups/test_backup 2>/dev/null | head -1)
+echo "Backup directory: ${BACKUP_DIR}"
+Restore configuration, deployments, and data:
+sudo cp -r "${BACKUP_DIR}/configuration/"* /opt/jboss-eap/domain/configuration/
+
+if [ -d "${BACKUP_DIR}/deployments/content" ]; then
+    sudo cp -r "${BACKUP_DIR}/deployments/content" /opt/jboss-eap/domain/
+fi
+
+if [ -d "${BACKUP_DIR}/data" ]; then
+    sudo cp -r "${BACKUP_DIR}/data" /opt/jboss-eap/domain/
+fi
+Reset ownership and permissions:
+sudo chown -R jboss:jboss /opt/jboss-eap/domain/
+sudo chmod -R 755 /opt/jboss-eap/domain/
+sudo chmod 600 /opt/jboss-eap/domain/configuration/*.xml
+Deliverable: ls -la /opt/jboss-eap/domain/configuration/ shows domain.xml, host.xml, and any custom properties files, all owned by jboss:jboss.
+
+Subtask 2.3: Wrap the Restore in a Reusable Script
+sudo tee /opt/jboss-eap/bin/domain-restore.sh << 'EOF'
+#!/bin/bash
+set -e
+
+JBOSS_HOME="/opt/jboss-eap"
+BACKUP_ARCHIVE="$1"
+FORCE_RESTORE="$2"
+
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
+NC='\033[0m'
+
+if [ -z "$BACKUP_ARCHIVE" ]; then
+    echo -e "${RED}Error: Please provide backup archive path${NC}"
+    echo "Usage: $0 <backup_archive_path> [--force]"
+    exit 1
+fi
+
+if [ ! -f "$BACKUP_ARCHIVE" ]; then
+    echo -e "${RED}Error: Backup archive not found: $BACKUP_ARCHIVE${NC}"
+    exit 1
+fi
+
+echo -e "${GREEN}Starting JBoss EAP Domain Restore...${NC}"
+
+if pgrep -f "jboss.*domain" > /dev/null; then
+    echo -e "${RED}Error: JBoss EAP domain is running. Please stop it before restore.${NC}"
+    exit 1
+fi
+
+if [ "$FORCE_RESTORE" != "--force" ]; then
+    echo -e "${YELLOW}Warning: This will overwrite current domain configuration!${NC}"
+    read -p "Continue with restore? (y/N): " -n 1 -r
+    echo
+    if [[ ! $REPLY =~ ^[Yy]$ ]]; then
+        echo "Restore cancelled."
+        exit 1
+    fi
+fi
+
+CURRENT_BACKUP="/tmp/domain_backup_before_restore_$(date +%Y%m%d_%H%M%S)"
+echo "Creating safety copy of current configuration to: $CURRENT_BACKUP"
+mkdir -p "$CURRENT_BACKUP"
+cp -r "${JBOSS_HOME}/domain" "$CURRENT_BACKUP/" 2>/dev/null || true
+
+TEMP_DIR="/tmp/restore_$(date +%Y%m%d_%H%M%S)"
+mkdir -p "$TEMP_DIR"
+echo "Extracting backup archive..."
+tar -xzf "$BACKUP_ARCHIVE" -C "$TEMP_DIR"
+
+BACKUP_DIR=$(find "$TEMP_DIR" -maxdepth 1 -mindepth 1 -type d | head -1)
+if [ -z "$BACKUP_DIR" ]; then
+    echo -e "${RED}Error: Could not find backup directory in archive${NC}"
+    exit 1
+fi
+echo "Found backup directory: $BACKUP_DIR"
+
+echo "Clearing current domain configuration..."
+rm -rf "${JBOSS_HOME}/domain/configuration/"*
+rm -rf "${JBOSS_HOME}/domain/content/"*
+rm -rf "${JBOSS_HOME}/domain/data/"*
+
+echo "Restoring configuration files..."
+cp -r "${BACKUP_DIR}/configuration/"* "${JBOSS_HOME}/domain/configuration/"
+
+echo "Restoring deployments..."
+if [ -d "${BACKUP_DIR}/deployments/content" ]; then
+    cp -r "${BACKUP_DIR}/deployments/content" "${JBOSS_HOME}/domain/"
+fi
+
+echo "Restoring data..."
+if [ -d "${BACKUP_DIR}/data" ]; then
+    cp -r "${BACKUP_DIR}/data" "${JBOSS_HOME}/domain/"
+fi
+
+echo "Setting proper permissions..."
+chown -R jboss:jboss "${JBOSS_HOME}/domain/"
+chmod -R 755 "${JBOSS_HOME}/domain/"
+chmod 600 "${JBOSS_HOME}/domain/configuration/"*.xml
+
+rm -rf "$TEMP_DIR"
+
+echo -e "${GREEN}Domain restore completed successfully!${NC}"
+echo "Previous configuration backed up to: $CURRENT_BACKUP"
+
+if [ -f "${BACKUP_DIR}/backup_info.txt" ]; then
+    echo -e "\n${YELLOW}Backup Information:${NC}"
+    cat "${BACKUP_DIR}/backup_info.txt"
+fi
+EOF
+
+sudo chmod +x /opt/jboss-eap/bin/domain-restore.sh
+sudo chown jboss:jboss /opt/jboss-eap/bin/domain-restore.sh
+Test it:
+
+sudo -u jboss /opt/jboss-eap/bin/domain-restore.sh /opt/jboss-backups/test_backup.tar.gz --force
+Deliverable: The script prints "Domain restore completed successfully!" and displays the contents of backup_info.txt from the restored archive.
+
+Task 3: Verify the Integrity of the Restored Environment
+Subtask 3.1: Start the Domain and Confirm Basic Health
+sudo -u jboss /opt/jboss-eap/bin/domain.sh &
+sleep 30
+ps aux | grep domain.sh
+curl -s http://localhost:9990/management --connect-timeout 10
+/opt/jboss-eap/bin/jboss-cli.sh --connect --controller=localhost:9990 --command="version"
+Deliverable: The domain process is running, the management endpoint returns a JSON response, and version returns without error.
+
+Subtask 3.2: Verify Restored Configuration
+/opt/jboss-eap/bin/jboss-cli.sh --connect --controller=localhost:9990 \
+  --command="/system-property=lab.backup.test:read-resource"
+
+/opt/jboss-eap/bin/jboss-cli.sh --connect --controller=localhost:9990 \
+  --command="/profile=default/subsystem=datasources/data-source=TestDS:read-resource"
+
+/opt/jboss-eap/bin/jboss-cli.sh --connect --controller=localhost:9990 \
+  --command="/profile=default/subsystem=datasources/data-source=TestDS:test-connection-in-pool"
+
+/opt/jboss-eap/bin/jboss-cli.sh --connect --controller=localhost:9990 --command="ls /server-group"
+Deliverable: The system property returns value=backup-test-value, TestDS resolves with its configured connection-url, the connection test returns outcome => success, and main-server-group appears in the server-group list.
+
+Subtask 3.3: Verify Application Deployment
+/opt/jboss-eap/bin/jboss-cli.sh --connect --controller=localhost:9990 --command="deployment-info"
+
+curl -s http://localhost:8080/test-app/ | grep -i "test"
+Deliverable: deployment-info lists test-app.war with status OK, and the curl output contains the string "Test Application for Backup Lab".
+
+Subtask 3.4: Run an Automated Verification Script
+sudo tee /opt/jboss-eap/bin/domain-verify.sh << 'EOF'
+#!/bin/bash
+set -e
+
+JBOSS_HOME="/opt/jboss-eap"
+CLI="${JBOSS_HOME}/bin/jboss-cli.sh"
+CONTROLLER="localhost:9990"
+
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
+BLUE='\033[0;34m'
+NC='\033[0m'
+
+echo -e "${BLUE}JBoss EAP Domain Verification Report${NC}"
+echo "========================================"
+echo "Date: $(date)"
+echo
+
+echo -e "${YELLOW}1. Checking Domain Status...${NC}"
+if pgrep -f "jboss.*domain" > /dev/null; then
+    echo -e "${GREEN}Domain controller is running${NC}"
+else
+    echo -e "${RED}Domain controller is not running${NC}"
+    exit 1
+fi
+
+echo -e "\n${YELLOW}2. Checking Management Interface...${NC}"
+if curl -s http://${CONTROLLER}/management --connect-timeout 5 > /dev/null; then
+    echo -e "${GREEN}Management interface is accessible${NC}"
+else
+    echo -e "${RED}Management interface is not accessible${NC}"
+    exit 1
+fi
+
+echo -e "\n${YELLOW}3. Checking CLI Connectivity...${NC}"
+if ${CLI} --connect --controller=${CONTROLLER} --command="version" > /dev/null 2>&1; then
+    echo -e "${GREEN}CLI connection successful${NC}"
+else
+    echo -e "${RED}CLI connection failed${NC}"
+    exit 1
+fi
+
+echo -e "\n${YELLOW}4. Checking Server Groups...${NC}"
+${CLI} --connect --controller=${CONTROLLER} --command="ls /server-group" 2>/dev/null | sed 's/^/  - /'
+
+echo -e "\n${YELLOW}5. Checking Deployments...${NC}"
+${CLI} --connect --controller=${CONTROLLER} --command="deployment-info" 2>/dev/null
+
+echo -e "\n${YELLOW}6. Checking Custom Configuration...${NC}"
+if ${CLI} --connect --controller=${CONTROLLER} --command="/system-property=lab.backup.test:read-resource" > /dev/null 2>&1; then
+    echo -e "${GREEN}Custom system property found${NC}"
+else
+    echo -e "${YELLOW}Custom system property not found${NC}"
+fi
+
+if ${CLI} --connect --controller=${CONTROLLER} --command="/profile=default/subsystem=datasources/data-source=TestDS:read-resource" > /dev/null 2>&1; then
+    echo -e "${GREEN}Custom datasource TestDS found${NC}"
+else
+    echo -e "${YELLOW}Custom datasource not found${NC}"
+fi
+
+echo -e "\n${YELLOW}7. Checking Application Accessibility...${NC}"
+if curl -s http://localhost:8080/test-app/ --connect-timeout 5 | grep -i "test" > /dev/null; then
+    echo -e "${GREEN}Test application is accessible${NC}"
+else
+    echo -e "${YELLOW}Test application is not accessible${NC}"
+fi
+
+echo -e "\n${GREEN}Domain verification completed!${NC}"
+EOF
+
+sudo chmod +x /opt/jboss-eap/bin/domain-verify.sh
+sudo chown jboss:jboss /opt/jboss-eap/bin/domain-verify.sh
+
+sudo -u jboss /opt/jboss-eap/bin/domain-verify.sh
+Deliverable: The script prints "Domain verification completed!" after reporting each check as green (pass) or yellow (informational, e.g. optional items).
+
+Subtask 3.5: Performance and Health Checks
+Check JVM heap memory usage on the running server:
+/opt/jboss-eap/bin/jboss-cli.sh --connect --controller=localhost:9990 \
+  --command="/host=master/server=server-one/core-service=platform-mbean/type=memory:read-attribute(name=heap-memory-usage)"
+Check thread usage:
+/opt/jboss-eap/bin/jboss-cli.sh --connect --controller=localhost:9990 \
+  --command="/host=master/server=server-one/core-service=platform-mbean/type=threading:read-attribute(name=thread-count)"
+Check the domain-level logs for errors:
+echo "Checking for errors in domain logs..."
+grep -i error /opt/jboss-eap/domain/log/*.log | tail -10
+Check the individual server logs for errors:
+echo "Checking for errors in server-one logs..."
+grep -i error /opt/jboss-eap/domain/servers/server-one/log/server.log | tail -10
+
+echo "Checking for errors in server-two logs (if present)..."
+if [ -f /opt/jboss-eap/domain/servers/server-two/log/server.log ]; then
+    grep -i error /opt/jboss-eap/domain/servers/server-two/log/server.log | tail -10
+else
+    echo "server-two log not found; skipping."
+fi
+Deliverable: Heap memory usage and thread count both return numeric values, and the log greps either return no matches or only expected startup-related messages (no unresolved deployment or datasource errors referencing test-app or TestDS).
+
+Expected Outcomes
+A verified, restorable backup archive of a JBoss EAP domain, including configuration, deployments, and data
+Two reusable operational scripts (domain-backup.sh and domain-restore.sh) plus a verification script (domain-verify.sh) installed under /opt/jboss-eap/bin
+Confidence that a restored domain preserves custom system properties, datasources, server-group topology, and deployed applications
+Cleanup
+# Shut down the domain
+/opt/jboss-eap/bin/jboss-cli.sh --connect --controller=localhost:9990 --command="shutdown --restart=false"
+
+# Remove test backups (keep at least one if you want to retain evidence of completion)
+sudo rm -rf /opt/jboss-backups/test_backup /opt/jboss-backups/test_backup.tar.gz
+
+# Remove the safety copy created during Task 2, once you have confirmed the restore worked
+sudo rm -rf /opt/jboss-eap/domain.original.backup
+
+# Remove temporary application build artifacts
+rm -rf /tmp/test-app /tmp/test-app.war
+Troubleshooting
+Symptom: curl to http://localhost:9990/management times out or refuses connection. Diagnostic hint: check whether the domain process is actually running with ps aux | grep domain.sh, and confirm the management interface binding in host.xml is not restricted to a different address.
+Symptom: After restore, deployment-info does not list test-app.war or lists it with a failed status. Diagnostic hint: confirm the content directory under domain/ was restored with the correct hash-named subdirectories, and check /opt/jboss-eap/domain/servers/server-one/log/server.log for deployment errors during startup.
+Conclusion
+In this lab, you built a complete backup and restore workflow for a JBoss EAP domain, covering configuration files, the content repository, runtime data, and logs. You packaged that workflow into reusable domain-backup.sh and domain-restore.sh scripts, then proved the restore was trustworthy by rebuilding a wiped domain from an archive and confirming that the custom system property, datasource, server groups, and deployed application all came back correctly. You also learned to validate a restored environment beyond simple startup, using CLI queries, memory and thread checks, and log inspection to catch problems that a surface-level check would miss. These practices of scripting backups, testing restores under realistic failure conditions, and verifying both configuration and runtime health are the foundation of a dependable disaster recovery process for any production JBoss EAP domain.
