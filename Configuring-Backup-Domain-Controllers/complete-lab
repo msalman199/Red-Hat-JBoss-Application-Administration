@@ -1,0 +1,288 @@
+Lab 11: Configuring Backup Domain Controllers
+Objectives
+By the end of this lab, students will be able to:
+
+• Understand the concept and importance of backup domain controllers in enterprise environments • Configure a secondary domain controller using FreeIPA (Identity, Policy, and Audit) • Set up domain controller replication between primary and backup servers • Simulate primary domain controller failure scenarios • Test automatic failover mechanisms to backup domain controllers • Verify service continuity during domain controller transitions • Implement best practices for domain controller redundancy • Troubleshoot common backup domain controller issues
+
+Prerequisites
+Before starting this lab, students should have:
+
+• Basic understanding of Linux system administration • Familiarity with DNS concepts and configuration • Knowledge of LDAP directory services fundamentals • Experience with command-line interface operations • Understanding of network services and ports • Basic knowledge of system logs and troubleshooting
+
+Lab Environment Setup
+Ready-to-Use Cloud Machines: Al Nafi provides pre-configured Linux-based cloud machines for this lab. Simply click Start Lab to access your environment - no need to build your own virtual machines.
+
+Your lab environment includes: • Server1 (Primary DC): CentOS 8 Stream with FreeIPA server • Server2 (Backup DC): CentOS 8 Stream for backup domain controller • Client1: CentOS 8 Stream for testing authentication • Pre-configured network connectivity between all machines
+
+Task 1: Configure a Backup Domain Controller
+Subtask 1.1: Verify Primary Domain Controller Status
+First, let's verify that our primary domain controller is running properly.
+
+Connect to Server1 (Primary DC)
+# Check FreeIPA server status
+sudo ipactl status
+Verify domain information
+# Display domain information
+kinit admin
+ipa config-show | grep -E "Domain name|Realm name"
+Check replication agreements (should be empty initially)
+# List current replication agreements
+ipa-replica-manage list
+Subtask 1.2: Prepare the Backup Domain Controller
+Connect to Server2 (Backup DC)
+
+Update the system and install required packages
+
+# Update system packages
+sudo dnf update -y
+
+# Install FreeIPA client and server packages
+sudo dnf install -y freeipa-server freeipa-server-dns
+Configure hostname and DNS settings
+# Set hostname for backup DC
+sudo hostnamectl set-hostname backup-dc.example.com
+
+# Configure DNS to point to primary DC
+echo "nameserver 192.168.1.10" | sudo tee /etc/resolv.conf
+echo "search example.com" | sudo tee -a /etc/resolv.conf
+Verify network connectivity to primary DC
+# Test connectivity to primary domain controller
+ping -c 3 primary-dc.example.com
+nslookup primary-dc.example.com
+Subtask 1.3: Install FreeIPA Replica
+Obtain replica installation file from primary DC
+On Server1 (Primary DC):
+
+# Generate replica file for backup DC
+sudo ipa-replica-prepare backup-dc.example.com --ip-address=192.168.1.11
+
+# The replica file will be created in /var/lib/ipa/
+ls -la /var/lib/ipa/replica-info-backup-dc.example.com.gpg
+Transfer replica file to backup DC
+# Copy replica file to backup DC
+scp /var/lib/ipa/replica-info-backup-dc.example.com.gpg root@192.168.1.11:/tmp/
+Install replica on backup DC
+On Server2 (Backup DC):
+
+# Install FreeIPA replica
+sudo ipa-replica-install /tmp/replica-info-backup-dc.example.com.gpg \
+    --setup-dns \
+    --forwarder=8.8.8.8 \
+    --forwarder=8.8.4.4 \
+    --ip-address=192.168.1.11
+Verify replica installation
+# Check FreeIPA services status
+sudo ipactl status
+
+# Verify replication is working
+kinit admin
+ipa-replica-manage list
+Subtask 1.4: Configure Replication Monitoring
+Set up replication monitoring on primary DC
+On Server1 (Primary DC):
+
+# Check replication status
+ipa-replica-manage list -v backup-dc.example.com
+
+# Monitor replication lag
+ipa-replica-manage list-ruv
+Test replication by creating a test user
+# Create test user on primary DC
+ipa user-add testuser1 --first=Test --last=User1 --password
+Verify replication on backup DC
+On Server2 (Backup DC):
+
+# Check if user replicated to backup DC
+kinit admin
+ipa user-show testuser1
+Task 2: Simulate Primary Domain Controller Failure and Test Failover
+Subtask 2.1: Prepare Failover Testing Environment
+Configure client to use both domain controllers
+On Client1:
+
+# Configure client to use both DCs for redundancy
+sudo vi /etc/resolv.conf
+Add both domain controllers:
+
+nameserver 192.168.1.10
+nameserver 192.168.1.11
+search example.com
+Test authentication against primary DC
+# Test authentication
+kinit testuser1@EXAMPLE.COM
+klist
+Create monitoring script for continuous testing
+# Create monitoring script
+cat > /tmp/monitor_auth.sh << 'EOF'
+#!/bin/bash
+while true; do
+    echo "$(date): Testing authentication..."
+    if kinit -k host/$(hostname)@EXAMPLE.COM 2>/dev/null; then
+        echo "$(date): Authentication successful"
+    else
+        echo "$(date): Authentication failed"
+    fi
+    sleep 10
+done
+EOF
+
+chmod +x /tmp/monitor_auth.sh
+Subtask 2.2: Simulate Primary Domain Controller Failure
+Start monitoring script on client
+On Client1:
+
+# Start monitoring in background
+/tmp/monitor_auth.sh > /tmp/auth_monitor.log 2>&1 &
+Simulate primary DC failure
+On Server1 (Primary DC):
+
+# Stop FreeIPA services to simulate failure
+sudo ipactl stop
+
+# Verify services are stopped
+sudo ipactl status
+Monitor client behavior during failover
+On Client1:
+
+# Check monitoring log
+tail -f /tmp/auth_monitor.log
+Subtask 2.3: Verify Automatic Failover
+Test authentication during primary DC outage
+On Client1:
+
+# Test user authentication
+kinit testuser1@EXAMPLE.COM
+
+# Verify ticket was obtained
+klist
+
+# Test LDAP queries
+ldapsearch -x -H ldap://backup-dc.example.com -b "dc=example,dc=com" "(uid=testuser1)"
+Create new user on backup DC during outage
+On Server2 (Backup DC):
+
+# Create new user while primary is down
+kinit admin
+ipa user-add testuser2 --first=Test --last=User2 --password
+Verify services are running on backup DC
+# Check all FreeIPA services
+sudo ipactl status
+
+# Check replication status
+ipa-replica-manage list -v
+Subtask 2.4: Test Primary Domain Controller Recovery
+Restore primary domain controller
+On Server1 (Primary DC):
+
+# Start FreeIPA services
+sudo ipactl start
+
+# Verify services are running
+sudo ipactl status
+Check replication after recovery
+# Verify replication is working
+kinit admin
+ipa-replica-manage list -v backup-dc.example.com
+
+# Check if new user created during outage replicated back
+ipa user-show testuser2
+Monitor replication convergence
+# Force replication sync
+ipa-replica-manage force-sync --from backup-dc.example.com
+
+# Verify replication status
+ipa-replica-manage list-ruv
+Subtask 2.5: Validate Complete Failover Scenario
+Test client authentication after recovery
+On Client1:
+
+# Stop monitoring script
+pkill -f monitor_auth.sh
+
+# Test authentication to both DCs
+kinit -S kadmin/admin testuser1@EXAMPLE.COM
+kinit -S kadmin/backup-dc.example.com testuser1@EXAMPLE.COM
+Verify data consistency between DCs
+On both Server1 and Server2:
+
+# Compare user counts
+ipa user-find | grep "Number of entries"
+
+# Compare group counts  
+ipa group-find | grep "Number of entries"
+
+# Verify specific users exist on both
+ipa user-show testuser1
+ipa user-show testuser2
+Test service discovery and load balancing
+On Client1:
+
+# Test DNS SRV records for service discovery
+dig _kerberos._tcp.example.com SRV
+dig _ldap._tcp.example.com SRV
+Troubleshooting Common Issues
+Issue 1: Replication Not Working
+Symptoms: Changes made on one DC don't appear on the other
+
+Solution:
+
+# Check replication agreements
+ipa-replica-manage list -v
+
+# Check for replication errors
+sudo tail -f /var/log/dirsrv/slapd-EXAMPLE-COM/errors
+
+# Reinitialize replication if needed
+ipa-replica-manage re-initialize --from primary-dc.example.com
+Issue 2: Authentication Failures During Failover
+Symptoms: Clients cannot authenticate when primary DC is down
+
+Solution:
+
+# Verify DNS configuration includes both DCs
+cat /etc/resolv.conf
+
+# Check Kerberos configuration
+cat /etc/krb5.conf
+
+# Test connectivity to backup DC
+telnet backup-dc.example.com 88
+telnet backup-dc.example.com 389
+Issue 3: Split-Brain Scenario
+Symptoms: Both DCs think they are authoritative
+
+Solution:
+
+# Check replication status on both servers
+ipa-replica-manage list-ruv
+
+# If split-brain detected, clean up and reinitialize
+ipa-replica-manage clean-ruv <server-id>
+ipa-replica-manage re-initialize --from <authoritative-server>
+Verification and Testing
+Final Verification Checklist
+Verify both domain controllers are operational
+# On both servers
+sudo ipactl status
+Test user authentication against both DCs
+# Test primary DC
+kinit -S kadmin/primary-dc.example.com testuser1@EXAMPLE.COM
+
+# Test backup DC  
+kinit -S kadmin/backup-dc.example.com testuser1@EXAMPLE.COM
+Verify replication is bidirectional
+# Create user on primary, verify on backup
+# Create user on backup, verify on primary
+Test automatic failover timing
+# Measure failover time using monitoring script
+# Should be under 30 seconds for most operations
+Conclusion
+In this lab, you have successfully:
+
+• Configured a backup domain controller using FreeIPA replica functionality, providing redundancy for your identity management infrastructure • Implemented automatic replication between primary and backup domain controllers, ensuring data consistency across your environment • Simulated real-world failure scenarios and verified that authentication services remain available during primary DC outages • Tested failover mechanisms and confirmed that clients can seamlessly switch to backup domain controllers • Validated recovery procedures and ensured proper replication convergence after primary DC restoration
+
+Why This Matters: Backup domain controllers are critical for enterprise environments because they provide high availability for authentication services. Without proper redundancy, a single domain controller failure could prevent users from logging in and accessing resources, causing significant business disruption. The skills you've learned ensure that identity services remain available 24/7, meeting enterprise reliability requirements.
+
+Real-World Applications: These configurations are essential for production environments where downtime is not acceptable. Organizations use multiple domain controllers across different geographic locations to ensure service availability even during natural disasters, hardware failures, or maintenance windows.
+
+Next Steps: Consider exploring advanced topics such as multi-site replication, automated monitoring and alerting for replication health, and integration with load balancers for optimal client distribution across domain controllers.
