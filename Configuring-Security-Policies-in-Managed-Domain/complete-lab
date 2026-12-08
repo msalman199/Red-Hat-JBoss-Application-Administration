@@ -1,0 +1,532 @@
+Lab 17: Configuring Security Policies in Managed Domain
+Objectives
+By the end of this lab, students will be able to:
+
+• Configure application-level security policies including security domains and security roles • Apply domain-wide security settings through domain.xml configuration • Understand the relationship between security domains, roles, and application deployment • Implement authentication and authorization mechanisms in JBoss EAP managed domain • Troubleshoot common security configuration issues in enterprise applications
+
+Prerequisites
+Before starting this lab, students should have:
+
+• Basic understanding of JBoss EAP architecture and managed domain concepts • Familiarity with XML configuration files • Knowledge of Java EE security concepts (authentication, authorization, roles) • Understanding of LDAP or database authentication principles • Basic Linux command line skills • Completed previous labs on JBoss EAP domain configuration
+
+Lab Environment Setup
+Ready-to-Use Cloud Machines: Al Nafi provides pre-configured Linux-based cloud machines with JBoss EAP already installed. Simply click Start Lab to access your environment - no need to build your own VM or install software.
+
+Your lab environment includes: • CentOS/RHEL 8 Linux system • JBoss EAP 7.4 installed and configured • Domain controller and host controller setup • Sample applications for testing • Pre-configured users and groups
+
+Task 1: Set Security Policies for Applications
+Subtask 1.1: Understanding Security Domain Architecture
+First, let's examine the current security configuration and understand how security domains work in JBoss EAP.
+
+Connect to your lab environment and navigate to the JBoss EAP installation directory:
+cd /opt/jboss-eap-7.4
+Start the domain controller if not already running:
+./bin/domain.sh
+Open a new terminal and connect to the management CLI:
+./bin/jboss-cli.sh --connect --controller=localhost:9990
+Examine existing security domains:
+/subsystem=security/security-domain=:read-resource
+View the default 'other' security domain configuration:
+/subsystem=security/security-domain=other:read-resource(recursive=true)
+Subtask 1.2: Creating a Custom Security Domain
+Now we'll create a custom security domain for our applications.
+
+Create a new security domain called 'app-security-domain':
+/subsystem=security/security-domain=app-security-domain:add(cache-type=default)
+Add authentication configuration with a database login module:
+/subsystem=security/security-domain=app-security-domain/authentication=classic:add
+Configure the database login module:
+/subsystem=security/security-domain=app-security-domain/authentication=classic/login-module=Database:add(code=Database,flag=required,module-options=[("dsJndiName"=>"java:jboss/datasources/ExampleDS"),("principalsQuery"=>"select password from users where username=?"),("rolesQuery"=>"select role, 'Roles' from user_roles where username=?")])
+Add authorization configuration:
+/subsystem=security/security-domain=app-security-domain/authorization=classic:add
+Configure role-based authorization:
+/subsystem=security/security-domain=app-security-domain/authorization=classic/policy-module=Delegating:add(code=Delegating,flag=required)
+Subtask 1.3: Creating Security Roles and Users
+Create a properties-based security domain for testing:
+/subsystem=security/security-domain=properties-domain:add(cache-type=default)
+Add authentication using properties files:
+/subsystem=security/security-domain=properties-domain/authentication=classic:add
+Configure the properties login module:
+/subsystem=security/security-domain=properties-domain/authentication=classic/login-module=UsersRoles:add(code=UsersRoles,flag=required,module-options=[("usersProperties"=>"application-users.properties"),("rolesProperties"=>"application-roles.properties")])
+Create the users properties file:
+# Exit CLI temporarily
+exit
+
+# Create users file
+cat > /opt/jboss-eap-7.4/standalone/configuration/application-users.properties << EOF
+admin=admin123
+manager=manager123
+user=user123
+guest=guest123
+EOF
+Create the roles properties file:
+cat > /opt/jboss-eap-7.4/standalone/configuration/application-roles.properties << EOF
+admin=admin,manager,user
+manager=manager,user
+user=user
+guest=guest
+EOF
+Reconnect to CLI and reload the configuration:
+./bin/jboss-cli.sh --connect --controller=localhost:9990
+reload --host=master
+Subtask 1.4: Configuring Application Security Constraints
+Create a sample web application security configuration. First, create a deployment directory:
+mkdir -p /tmp/secure-app/WEB-INF
+Create a web.xml file with security constraints:
+cat > /tmp/secure-app/WEB-INF/web.xml << 'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<web-app xmlns="http://java.sun.com/xml/ns/javaee"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://java.sun.com/xml/ns/javaee
+         http://java.sun.com/xml/ns/javaee/web-app_3_0.xsd"
+         version="3.0">
+
+    <display-name>Secure Application</display-name>
+
+    <!-- Security Constraint for Admin Area -->
+    <security-constraint>
+        <web-resource-collection>
+            <web-resource-name>Admin Area</web-resource-name>
+            <url-pattern>/admin/*</url-pattern>
+            <http-method>GET</http-method>
+            <http-method>POST</http-method>
+        </web-resource-collection>
+        <auth-constraint>
+            <role-name>admin</role-name>
+        </auth-constraint>
+    </security-constraint>
+
+    <!-- Security Constraint for Manager Area -->
+    <security-constraint>
+        <web-resource-collection>
+            <web-resource-name>Manager Area</web-resource-name>
+            <url-pattern>/manager/*</url-pattern>
+            <http-method>GET</http-method>
+            <http-method>POST</http-method>
+        </web-resource-collection>
+        <auth-constraint>
+            <role-name>admin</role-name>
+            <role-name>manager</role-name>
+        </auth-constraint>
+    </security-constraint>
+
+    <!-- Security Constraint for User Area -->
+    <security-constraint>
+        <web-resource-collection>
+            <web-resource-name>User Area</web-resource-name>
+            <url-pattern>/user/*</url-pattern>
+            <http-method>GET</http-method>
+            <http-method>POST</http-method>
+        </web-resource-collection>
+        <auth-constraint>
+            <role-name>admin</role-name>
+            <role-name>manager</role-name>
+            <role-name>user</role-name>
+        </auth-constraint>
+    </security-constraint>
+
+    <!-- Login Configuration -->
+    <login-config>
+        <auth-method>BASIC</auth-method>
+        <realm-name>Application Security</realm-name>
+    </login-config>
+
+    <!-- Security Roles -->
+    <security-role>
+        <role-name>admin</role-name>
+    </security-role>
+    <security-role>
+        <role-name>manager</role-name>
+    </security-role>
+    <security-role>
+        <role-name>user</role-name>
+    </security-role>
+    <security-role>
+        <role-name>guest</role-name>
+    </security-role>
+
+</web-app>
+EOF
+Create a JBoss-specific deployment descriptor:
+cat > /tmp/secure-app/WEB-INF/jboss-web.xml << 'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<jboss-web xmlns="http://www.jboss.com/xml/ns/javaee"
+           xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+           xsi:schemaLocation="http://www.jboss.com/xml/ns/javaee
+           http://www.jboss.org/schema/jbossas/jboss-web_10_0.xsd">
+
+    <security-domain>properties-domain</security-domain>
+
+</jboss-web>
+EOF
+Create a simple test page:
+cat > /tmp/secure-app/index.html << 'EOF'
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Secure Application</title>
+</head>
+<body>
+    <h1>Welcome to Secure Application</h1>
+    <p>This is the public area.</p>
+    <ul>
+        <li><a href="admin/admin.html">Admin Area</a> (admin role required)</li>
+        <li><a href="manager/manager.html">Manager Area</a> (manager or admin role required)</li>
+        <li><a href="user/user.html">User Area</a> (user, manager, or admin role required)</li>
+    </ul>
+</body>
+</html>
+EOF
+Create protected area pages:
+mkdir -p /tmp/secure-app/admin /tmp/secure-app/manager /tmp/secure-app/user
+
+cat > /tmp/secure-app/admin/admin.html << 'EOF'
+<!DOCTYPE html>
+<html>
+<head><title>Admin Area</title></head>
+<body>
+    <h1>Admin Area</h1>
+    <p>This page requires admin role.</p>
+    <a href="../index.html">Back to Home</a>
+</body>
+</html>
+EOF
+
+cat > /tmp/secure-app/manager/manager.html << 'EOF'
+<!DOCTYPE html>
+<html>
+<head><title>Manager Area</title></head>
+<body>
+    <h1>Manager Area</h1>
+    <p>This page requires manager or admin role.</p>
+    <a href="../index.html">Back to Home</a>
+</body>
+</html>
+EOF
+
+cat > /tmp/secure-app/user/user.html << 'EOF'
+<!DOCTYPE html>
+<html>
+<head><title>User Area</title></head>
+<body>
+    <h1>User Area</h1>
+    <p>This page requires user, manager, or admin role.</p>
+    <a href="../index.html">Back to Home</a>
+</body>
+</html>
+EOF
+Package and deploy the application:
+cd /tmp
+jar -cvf secure-app.war -C secure-app/ .
+Task 2: Apply Domain-Wide Security Settings in domain.xml
+Subtask 2.1: Understanding Domain Configuration Structure
+Examine the domain.xml file structure:
+cd /opt/jboss-eap-7.4/domain/configuration
+ls -la domain.xml*
+Create a backup of the domain.xml file:
+cp domain.xml domain.xml.backup.$(date +%Y%m%d_%H%M%S)
+View the current security subsystem configuration:
+grep -A 20 -B 5 "security-domain" domain.xml
+Subtask 2.2: Configuring Global Security Settings
+Connect to the domain management CLI:
+cd /opt/jboss-eap-7.4
+./bin/jboss-cli.sh --connect --controller=localhost:9990
+Configure global security settings for the domain:
+# Set security manager policy
+/host=master/server-config=server-one/system-property=java.security.manager:add(value="")
+
+# Configure security provider
+/profile=default/subsystem=security:write-attribute(name=initialize-jacc,value=true)
+Add a domain-wide LDAP security domain:
+/profile=default/subsystem=security/security-domain=ldap-domain:add(cache-type=default)
+
+/profile=default/subsystem=security/security-domain=ldap-domain/authentication=classic:add
+
+/profile=default/subsystem=security/security-domain=ldap-domain/authentication=classic/login-module=LdapExtended:add(code=LdapExtended,flag=required,module-options=[("java.naming.factory.initial"=>"com.sun.jndi.ldap.LdapCtxFactory"),("java.naming.provider.url"=>"ldap://localhost:389"),("java.naming.security.authentication"=>"simple"),("bindDN"=>"cn=Manager,dc=example,dc=com"),("bindCredential"=>"secret"),("baseCtxDN"=>"ou=People,dc=example,dc=com"),("baseFilter"=>"(uid={0})"),("rolesCtxDN"=>"ou=Roles,dc=example,dc=com"),("roleFilter"=>"(member={1})"),("roleAttributeID"=>"cn")])
+Configure SSL/TLS settings for the domain:
+# Add SSL context
+/profile=default/subsystem=elytron/key-store=server-keystore:add(path=server.keystore,relative-to=jboss.server.config.dir,credential-reference={clear-text=password},type=JKS)
+
+/profile=default/subsystem=elytron/key-manager=server-key-manager:add(key-store=server-keystore,credential-reference={clear-text=password})
+
+/profile=default/subsystem=elytron/server-ssl-context=server-ssl-context:add(key-manager=server-key-manager,protocols=["TLSv1.2"])
+Subtask 2.3: Configuring Security Policies for Server Groups
+Create a new server group with specific security settings:
+/server-group=secure-servers:add(profile=default,socket-binding-group=standard-sockets)
+Configure security properties for the server group:
+/server-group=secure-servers/system-property=java.security.policy:add(value=all.policy)
+
+/server-group=secure-servers/system-property=java.security.auth.login.config:add(value=${jboss.server.config.dir}/login.config)
+Add JVM security options:
+/server-group=secure-servers/jvm=default:add(heap-size=512m,max-heap-size=1024m)
+
+/server-group=secure-servers/jvm=default:write-attribute(name=jvm-options,value=["-Djava.security.manager","-Djava.security.policy=all.policy","-Djavax.net.ssl.trustStore=${jboss.server.config.dir}/server.truststore","-Djavax.net.ssl.trustStorePassword=password"])
+Subtask 2.4: Implementing Method-Level Security
+Configure EJB security domain:
+/profile=default/subsystem=ejb3:write-attribute(name=default-security-domain,value=properties-domain)
+Create a sample EJB with security annotations. First, create the directory structure:
+mkdir -p /tmp/secure-ejb/src/main/java/com/example/security
+mkdir -p /tmp/secure-ejb/src/main/resources/META-INF
+Create a secure EJB class:
+cat > /tmp/secure-ejb/src/main/java/com/example/security/SecureBean.java << 'EOF'
+package com.example.security;
+
+import javax.annotation.security.RolesAllowed;
+import javax.annotation.security.PermitAll;
+import javax.annotation.security.DenyAll;
+import javax.ejb.Stateless;
+import javax.ejb.Remote;
+
+@Stateless
+@Remote(SecureBeanRemote.class)
+public class SecureBean implements SecureBeanRemote {
+
+    @PermitAll
+    public String getPublicInfo() {
+        return "This is public information available to all users.";
+    }
+
+    @RolesAllowed({"user", "manager", "admin"})
+    public String getUserInfo() {
+        return "This information is available to authenticated users.";
+    }
+
+    @RolesAllowed({"manager", "admin"})
+    public String getManagerInfo() {
+        return "This information is available to managers and admins only.";
+    }
+
+    @RolesAllowed("admin")
+    public String getAdminInfo() {
+        return "This information is available to admins only.";
+    }
+
+    @DenyAll
+    public String getRestrictedInfo() {
+        return "This method is denied to all users.";
+    }
+}
+EOF
+Create the remote interface:
+cat > /tmp/secure-ejb/src/main/java/com/example/security/SecureBeanRemote.java << 'EOF'
+package com.example.security;
+
+import javax.ejb.Remote;
+
+@Remote
+public interface SecureBeanRemote {
+    String getPublicInfo();
+    String getUserInfo();
+    String getManagerInfo();
+    String getAdminInfo();
+    String getRestrictedInfo();
+}
+EOF
+Create the EJB deployment descriptor:
+cat > /tmp/secure-ejb/src/main/resources/META-INF/ejb-jar.xml << 'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<ejb-jar xmlns="http://java.sun.com/xml/ns/javaee"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://java.sun.com/xml/ns/javaee
+         http://java.sun.com/xml/ns/javaee/ejb-jar_3_1.xsd"
+         version="3.1">
+
+    <enterprise-beans>
+        <session>
+            <ejb-name>SecureBean</ejb-name>
+            <business-remote>com.example.security.SecureBeanRemote</business-remote>
+            <ejb-class>com.example.security.SecureBean</ejb-class>
+            <session-type>Stateless</session-type>
+            
+            <security-role-ref>
+                <role-name>admin</role-name>
+                <role-link>admin</role-link>
+            </security-role-ref>
+            <security-role-ref>
+                <role-name>manager</role-name>
+                <role-link>manager</role-link>
+            </security-role-ref>
+            <security-role-ref>
+                <role-name>user</role-name>
+                <role-link>user</role-link>
+            </security-role-ref>
+        </session>
+    </enterprise-beans>
+
+    <assembly-descriptor>
+        <security-role>
+            <role-name>admin</role-name>
+        </security-role>
+        <security-role>
+            <role-name>manager</role-name>
+        </security-role>
+        <security-role>
+            <role-name>user</role-name>
+        </security-role>
+    </assembly-descriptor>
+
+</ejb-jar>
+EOF
+Create JBoss-specific EJB descriptor:
+cat > /tmp/secure-ejb/src/main/resources/META-INF/jboss-ejb3.xml << 'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<jboss:ejb-jar xmlns:jboss="http://www.jboss.com/xml/ns/javaee"
+               xmlns="http://java.sun.com/xml/ns/javaee"
+               xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+               xsi:schemaLocation="http://www.jboss.com/xml/ns/javaee
+               http://www.jboss.org/schema/jbossas/jboss-ejb3-2_0.xsd
+               http://java.sun.com/xml/ns/javaee
+               http://java.sun.com/xml/ns/javaee/ejb-jar_3_1.xsd"
+               version="3.1">
+
+    <enterprise-beans>
+        <session>
+            <ejb-name>SecureBean</ejb-name>
+            <security-domain>properties-domain</security-domain>
+        </session>
+    </enterprise-beans>
+
+</jboss:ejb-jar>
+EOF
+Subtask 2.5: Testing Security Configuration
+Deploy the secure web application:
+# In CLI
+deploy /tmp/secure-app.war --server-groups=main-server-group
+Verify deployment status:
+deployment-info --name=secure-app.war
+Test the application security:
+# Test public access (should work without authentication)
+curl -i http://localhost:8080/secure-app/
+
+# Test admin area (should require authentication)
+curl -i http://localhost:8080/secure-app/admin/admin.html
+
+# Test with admin credentials
+curl -i -u admin:admin123 http://localhost:8080/secure-app/admin/admin.html
+
+# Test with user credentials on admin area (should fail)
+curl -i -u user:user123 http://localhost:8080/secure-app/admin/admin.html
+
+# Test with user credentials on user area (should work)
+curl -i -u user:user123 http://localhost:8080/secure-app/user/user.html
+Verify security domain configuration:
+# Check security domain status
+/profile=default/subsystem=security/security-domain=properties-domain:read-resource(recursive=true)
+
+# Check authentication cache
+/profile=default/subsystem=security/security-domain=properties-domain:flush-cache
+Monitor security events:
+# Enable security logging
+/profile=default/subsystem=logging/logger=org.jboss.security:add(level=DEBUG)
+
+# Check server logs for security events
+tail -f /opt/jboss-eap-7.4/domain/servers/server-one/log/server.log | grep -i security
+Subtask 2.6: Advanced Security Configuration
+Configure password policies:
+# Add password validation
+/profile=default/subsystem=security/security-domain=properties-domain/authentication=classic/login-module=UsersRoles:write-attribute(name=module-options,value=[("usersProperties"=>"application-users.properties"),("rolesProperties"=>"application-roles.properties"),("hashAlgorithm"=>"SHA-256"),("hashEncoding"=>"hex"),("hashCharset"=>"UTF-8")])
+Configure session timeout and security:
+# Set session timeout
+/profile=default/subsystem=undertow/servlet-container=default/setting=session-cookie:write-attribute(name=max-age,value=1800)
+
+# Configure secure cookies
+/profile=default/subsystem=undertow/servlet-container=default/setting=session-cookie:write-attribute(name=secure,value=true)
+/profile=default/subsystem=undertow/servlet-container=default/setting=session-cookie:write-attribute(name=http-only,value=true)
+Enable audit logging:
+# Configure security audit
+/profile=default/subsystem=security:write-attribute(name=deep-copy-subject-mode,value=true)
+
+# Add audit provider
+/profile=default/subsystem=security/security-domain=properties-domain/audit=classic:add
+/profile=default/subsystem=security/security-domain=properties-domain/audit=classic/provider-module=LogAuditProvider:add(code=LogAuditProvider)
+Troubleshooting Common Issues
+Issue 1: Authentication Failures
+Problem: Users cannot authenticate even with correct credentials.
+
+Solution:
+
+Check properties files exist and have correct permissions:
+ls -la /opt/jboss-eap-7.4/standalone/configuration/application-*.properties
+Verify security domain configuration:
+/profile=default/subsystem=security/security-domain=properties-domain:read-resource(recursive=true)
+Check server logs for detailed error messages:
+grep -i "authentication\|login\|security" /opt/jboss-eap-7.4/domain/servers/server-one/log/server.log
+Issue 2: Authorization Failures
+Problem: Authenticated users cannot access resources they should have access to.
+
+Solution:
+
+Verify role mappings in application-roles.properties
+Check web.xml security constraints match the roles
+Ensure jboss-web.xml references the correct security domain
+Issue 3: SSL/TLS Configuration Issues
+Problem: HTTPS connections fail or show certificate errors.
+
+Solution:
+
+Verify keystore exists and is readable:
+keytool -list -keystore /opt/jboss-eap-7.4/standalone/configuration/server.keystore
+Check SSL context configuration:
+/profile=default/subsystem=elytron/server-ssl-context=server-ssl-context:read-resource
+Verification and Testing
+Test Security Policies
+Create a simple test script:
+cat > /tmp/test-security.sh << 'EOF'
+#!/bin/bash
+
+echo "Testing Security Configuration..."
+
+# Test 1: Public access
+echo "Test 1: Public access"
+curl -s -o /dev/null -w "%{http_code}" http://localhost:8080/secure-app/
+echo
+
+# Test 2: Admin access without credentials
+echo "Test 2: Admin access without credentials (should return 401)"
+curl -s -o /dev/null -w "%{http_code}" http://localhost:8080/secure-app/admin/admin.html
+echo
+
+# Test 3: Admin access with admin credentials
+echo "Test 3: Admin access with admin credentials (should return 200)"
+curl -s -o /dev/null -w "%{http_code}" -u admin:admin123 http://localhost:8080/secure-app/admin/admin.html
+echo
+
+# Test 4: Admin access with user credentials
+echo "Test 4: Admin access with user credentials (should return 403)"
+curl -s -o /dev/null -w "%{http_code}" -u user:user123 http://localhost:8080/secure-app/admin/admin.html
+echo
+
+# Test 5: User access with user credentials
+echo "Test 5: User access with user credentials (should return 200)"
+curl -s -o /dev/null -w "%{http_code}" -u user:user123 http://localhost:8080/secure-app/user/user.html
+echo
+
+echo "Security testing completed."
+EOF
+
+chmod +x /tmp/test-security.sh
+/tmp/test-security.sh
+Verify security domain functionality:
+# Test security domain cache
+/profile=default/subsystem=security/security-domain=properties-domain:flush-cache
+
+# Check active sessions
+/profile=default/subsystem=undertow:read-attribute(name=active-sessions)
+Conclusion
+In this comprehensive lab, you have successfully:
+
+• Configured application-level security policies by creating custom security domains, implementing authentication and authorization mechanisms, and setting up role-based access control for web applications
+
+• Applied domain-wide security settings through domain.xml configuration, including global security policies, SSL/TLS settings, and server group-specific security configurations
+
+• Implemented method-level security using EJB security annotations and deployment descriptors to control access to business logic components
+
+• Tested and verified security configurations using various authentication scenarios and monitoring tools to ensure proper functionality
+
+Why This Matters: Security is a critical aspect of enterprise applications. The skills you've learned in this lab are essential for:
+
+Protecting sensitive data and business logic from unauthorized access
+Implementing compliance requirements such as role-based access control and audit logging
+Scaling security policies across multiple applications in a managed domain environment
+Troubleshooting security issues in production environments
+These security configuration skills are fundamental for Red Hat JBoss Application Administration and are directly applicable to real-world enterprise environments where security is paramount. The domain-wide approach you've learned allows for consistent security policies across multiple applications and servers, making it easier to manage and maintain security in large-scale deployments.
