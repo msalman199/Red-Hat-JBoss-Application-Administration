@@ -1,0 +1,190 @@
+Lab 18: Server Group Tuning for Performance
+Objectives
+By the end of this lab, students will be able to:
+
+• Configure and optimize JVM settings for JBoss EAP server groups • Adjust memory allocations including heap size, metaspace, and garbage collection parameters • Tune thread pools for optimal performance in domain mode • Modify performance-related settings in domain.xml configuration • Monitor and validate performance improvements after tuning • Understand the relationship between server group configuration and application performance
+
+Prerequisites
+Before starting this lab, students should have:
+
+• Basic understanding of Java Virtual Machine (JVM) concepts • Familiarity with JBoss EAP domain mode architecture • Knowledge of XML configuration file structure • Understanding of thread pools and concurrent processing • Basic Linux command line skills • Completion of previous JBoss EAP administration labs
+
+Lab Environment
+Ready-to-Use Cloud Machines: Al Nafi provides pre-configured Linux-based cloud machines with JBoss EAP already installed. Simply click Start Lab to access your environment - no need to build your own VM or install software.
+
+Your lab environment includes: • Red Hat Enterprise Linux 8 • JBoss EAP 7.4 configured in domain mode • Sample applications for performance testing • Monitoring tools for performance analysis
+
+Task 1: Tune JVM Settings and Memory Allocations for Server Groups
+Subtask 1.1: Examine Current JVM Configuration
+First, let's examine the current JVM settings for our server groups.
+
+Connect to your lab environment and open a terminal
+
+Navigate to the JBoss EAP directory:
+
+cd /opt/jboss-eap-7.4
+Start the domain controller:
+./bin/domain.sh
+Open a new terminal and connect to the management CLI:
+cd /opt/jboss-eap-7.4
+./bin/jboss-cli.sh --connect
+View current server groups:
+/server-group=*:read-resource
+Examine JVM settings for the main-server-group:
+/server-group=main-server-group/jvm=default:read-resource(recursive=true)
+Subtask 1.2: Configure Heap Memory Settings
+Now we'll optimize the heap memory allocation for better performance.
+
+Set initial heap size (Xms) to 512MB:
+/server-group=main-server-group/jvm=default:write-attribute(name=heap-size,value=512m)
+Set maximum heap size (Xmx) to 2GB:
+/server-group=main-server-group/jvm=default:write-attribute(name=max-heap-size,value=2048m)
+Configure metaspace size for Java 8+ compatibility:
+/server-group=main-server-group/jvm=default:add-jvm-option(jvm-option=-XX:MetaspaceSize=256m)
+Set maximum metaspace size:
+/server-group=main-server-group/jvm=default:add-jvm-option(jvm-option=-XX:MaxMetaspaceSize=512m)
+Subtask 1.3: Configure Garbage Collection Settings
+Optimize garbage collection for better performance.
+
+Enable G1 garbage collector for better performance:
+/server-group=main-server-group/jvm=default:add-jvm-option(jvm-option=-XX:+UseG1GC)
+Set G1 heap region size:
+/server-group=main-server-group/jvm=default:add-jvm-option(jvm-option=-XX:G1HeapRegionSize=16m)
+Configure GC logging for monitoring:
+/server-group=main-server-group/jvm=default:add-jvm-option(jvm-option=-Xloggc:/opt/jboss-eap-7.4/standalone/log/gc.log)
+Enable GC log rotation:
+/server-group=main-server-group/jvm=default:add-jvm-option(jvm-option=-XX:+UseGCLogFileRotation)
+/server-group=main-server-group/jvm=default:add-jvm-option(jvm-option=-XX:NumberOfGCLogFiles=5)
+/server-group=main-server-group/jvm=default:add-jvm-option(jvm-option=-XX:GCLogFileSize=10M)
+Subtask 1.4: Configure Additional JVM Performance Options
+Add performance-oriented JVM options.
+
+Enable server-class JVM optimizations:
+/server-group=main-server-group/jvm=default:add-jvm-option(jvm-option=-server)
+Optimize string handling:
+/server-group=main-server-group/jvm=default:add-jvm-option(jvm-option=-XX:+OptimizeStringConcat)
+Enable compressed OOPs for memory efficiency:
+/server-group=main-server-group/jvm=default:add-jvm-option(jvm-option=-XX:+UseCompressedOops)
+Set initial code cache size:
+/server-group=main-server-group/jvm=default:add-jvm-option(jvm-option=-XX:InitialCodeCacheSize=64m)
+Task 2: Adjust Thread Pools and Performance-Related Settings in domain.xml
+Subtask 2.1: Configure HTTP Thread Pool Settings
+Optimize the web subsystem thread pools for better concurrent request handling.
+
+View current undertow subsystem configuration:
+/profile=default/subsystem=undertow:read-resource(recursive=true)
+Configure worker thread pool for HTTP requests:
+/profile=default/subsystem=undertow/server=default-server/http-listener=default:write-attribute(name=worker,value=default)
+Adjust IO threads (typically 2 per CPU core):
+/profile=default/subsystem=io/worker=default:write-attribute(name=io-threads,value=8)
+Set task max threads for request processing:
+/profile=default/subsystem=io/worker=default:write-attribute(name=task-max-threads,value=200)
+Configure task core threads:
+/profile=default/subsystem=io/worker=default:write-attribute(name=task-core-threads,value=50)
+Subtask 2.2: Configure EJB Thread Pool Settings
+Optimize Enterprise JavaBean processing thread pools.
+
+View current EJB3 subsystem configuration:
+/profile=default/subsystem=ejb3:read-resource
+Configure default bean instance pool:
+/profile=default/subsystem=ejb3/strict-max-bean-instance-pool=slsb-strict-max-pool:write-attribute(name=max-pool-size,value=100)
+Set MDB instance pool size:
+/profile=default/subsystem=ejb3/strict-max-bean-instance-pool=mdb-strict-max-pool:write-attribute(name=max-pool-size,value=50)
+Configure async thread pool:
+/profile=default/subsystem=ejb3/thread-pool=default:write-attribute(name=max-threads,value=20)
+/profile=default/subsystem=ejb3/thread-pool=default:write-attribute(name=core-threads,value=5)
+Subtask 2.3: Configure DataSource Connection Pool Settings
+Optimize database connection pooling for better performance.
+
+View existing datasources:
+/profile=default/subsystem=datasources:read-resource
+Create a sample datasource for demonstration (if not exists):
+/profile=default/subsystem=datasources/data-source=ExampleDS:add(jndi-name=java:jboss/datasources/ExampleDS,driver-name=h2,connection-url=jdbc:h2:mem:test;DB_CLOSE_DELAY=-1;DB_CLOSE_ON_EXIT=FALSE,user-name=sa,password=sa)
+Configure connection pool settings:
+/profile=default/subsystem=datasources/data-source=ExampleDS:write-attribute(name=min-pool-size,value=10)
+/profile=default/subsystem=datasources/data-source=ExampleDS:write-attribute(name=max-pool-size,value=100)
+/profile=default/subsystem=datasources/data-source=ExampleDS:write-attribute(name=pool-prefill,value=true)
+Set connection timeout and validation:
+/profile=default/subsystem=datasources/data-source=ExampleDS:write-attribute(name=blocking-timeout-wait-millis,value=30000)
+/profile=default/subsystem=datasources/data-source=ExampleDS:write-attribute(name=validate-on-match,value=true)
+/profile=default/subsystem=datasources/data-source=ExampleDS:write-attribute(name=background-validation,value=true)
+Subtask 2.4: Configure Logging Performance Settings
+Optimize logging configuration for better performance.
+
+Configure async logging handler:
+/profile=default/subsystem=logging/async-handler=ASYNC:add(queue-length=1024,overflow-action=block,subhandlers=[FILE])
+Set root logger to use async handler:
+/profile=default/subsystem=logging/root-logger=ROOT:write-attribute(name=handlers,value=[CONSOLE,ASYNC])
+Adjust log levels for performance:
+/profile=default/subsystem=logging/logger=org.jboss.as:write-attribute(name=level,value=WARN)
+/profile=default/subsystem=logging/logger=org.hibernate:add(level=WARN)
+Subtask 2.5: Apply Configuration Changes
+Reload the server configuration:
+/server-group=main-server-group:reload-servers
+Verify the reload was successful:
+/server-group=main-server-group:read-attribute(name=status)
+Exit the CLI:
+quit
+Subtask 2.6: Verify Configuration in domain.xml
+Let's examine the changes made to the domain.xml file.
+
+View the domain.xml file:
+cd /opt/jboss-eap-7.4/domain/configuration
+cat domain.xml | grep -A 20 "server-group name=\"main-server-group\""
+Check JVM configuration section:
+cat domain.xml | grep -A 15 "<jvm name=\"default\">"
+Verify thread pool configurations:
+cat domain.xml | grep -A 10 "worker name=\"default\""
+Subtask 2.7: Performance Testing and Monitoring
+Create a simple performance test script:
+cat > /tmp/performance_test.sh << 'EOF'
+#!/bin/bash
+echo "Starting performance test..."
+for i in {1..100}; do
+    curl -s http://localhost:8080/console > /dev/null &
+done
+wait
+echo "Performance test completed"
+EOF
+
+chmod +x /tmp/performance_test.sh
+Run the performance test:
+/tmp/performance_test.sh
+Monitor JVM performance:
+cd /opt/jboss-eap-7.4
+./bin/jboss-cli.sh --connect --command="/server-group=main-server-group/server=server-one/core-service=platform-mbean/type=memory:read-attribute(name=heap-memory-usage)"
+Check garbage collection statistics:
+./bin/jboss-cli.sh --connect --command="/server-group=main-server-group/server=server-one/core-service=platform-mbean/type=garbage-collector/name=*:read-attribute(name=collection-count)"
+Troubleshooting Tips
+Common Issues and Solutions
+Issue 1: Server fails to start after JVM tuning
+
+Solution: Check if heap size settings are appropriate for available system memory
+Command: Reduce heap size if system has limited RAM
+Issue 2: High CPU usage after thread pool changes
+
+Solution: Reduce the number of threads if CPU cores are limited
+Command: Adjust io-threads and task-max-threads to lower values
+Issue 3: Database connection timeouts
+
+Solution: Increase connection pool size or timeout values
+Command: Adjust max-pool-size and blocking-timeout-wait-millis
+Issue 4: OutOfMemoryError in metaspace
+
+Solution: Increase MetaspaceSize and MaxMetaspaceSize
+Command: Add or modify metaspace JVM options
+Performance Monitoring Commands
+Check server status:
+./bin/jboss-cli.sh --connect --command="/server-group=main-server-group:read-attribute(name=status)"
+Monitor memory usage:
+./bin/jboss-cli.sh --connect --command="/server-group=main-server-group/server=server-one/core-service=platform-mbean/type=memory:read-resource"
+Check thread pool statistics:
+./bin/jboss-cli.sh --connect --command="/profile=default/subsystem=io/worker=default:read-resource(include-runtime=true)"
+Conclusion
+In this lab, you have successfully:
+
+• Optimized JVM settings including heap memory allocation, metaspace configuration, and garbage collection parameters for the main-server-group • Configured advanced performance options such as G1 garbage collector, compressed OOPs, and code cache settings • Tuned thread pools for HTTP requests, EJB processing, and I/O operations to handle concurrent load more efficiently • Optimized database connection pooling to reduce connection overhead and improve database access performance • Configured asynchronous logging to reduce logging overhead on application performance • Applied and validated all configuration changes in the domain.xml file • Performed basic performance testing to verify improvements
+
+Why This Matters: Server group tuning is critical for production JBoss EAP environments because it directly impacts application performance, scalability, and resource utilization. Proper JVM tuning can reduce garbage collection pauses, improve memory efficiency, and increase throughput. Thread pool optimization ensures that your applications can handle concurrent requests effectively without overwhelming system resources. These skills are essential for JBoss administrators managing high-performance enterprise applications and are fundamental concepts tested in the Red Hat JBoss Application Administration I certification.
+
+The performance improvements you've implemented will help applications run more efficiently, handle higher loads, and provide better user experience in production environments.
