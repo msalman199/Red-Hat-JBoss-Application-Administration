@@ -1,0 +1,380 @@
+Lab 12: Monitoring Managed Domain Health
+Objectives
+By the end of this lab, students will be able to:
+
+• Configure comprehensive logging for JBoss EAP domain and host controllers • Set up monitoring capabilities for domain-managed servers • Navigate and utilize the JBoss EAP web console for health monitoring • Interpret log files and monitoring data to assess system health • Implement proactive monitoring strategies for enterprise applications • Troubleshoot common domain health issues using built-in tools
+
+Prerequisites
+Before starting this lab, students should have:
+
+• Basic understanding of JBoss EAP architecture and domain mode concepts • Familiarity with Linux command-line operations • Knowledge of XML configuration file structure • Understanding of Java application server fundamentals • Completion of previous JBoss EAP domain configuration labs • Basic networking concepts (ports, IP addresses, protocols)
+
+Lab Environment
+Ready-to-Use Cloud Machines: Al Nafi provides pre-configured Linux-based cloud machines with JBoss EAP already installed. Simply click Start Lab to access your environment - no need to build your own VM or install software.
+
+Your lab environment includes: • CentOS/RHEL 8 Linux system • JBoss EAP 7.4 installed and configured • Domain controller and host controller setup • Web browser access for console management • All necessary tools and utilities pre-installed
+
+Task 1: Configure JBoss EAP Logging and Monitoring for Domain and Host Controllers
+Subtask 1.1: Access the Lab Environment and Verify Domain Setup
+Connect to your lab machine
+
+# Verify JBoss EAP installation
+ls -la /opt/jboss-eap-7.4/
+
+# Check current user and permissions
+whoami
+id
+Navigate to the JBoss EAP directory
+
+cd /opt/jboss-eap-7.4/bin
+Start the domain controller
+
+# Start domain in background
+./domain.sh &
+
+# Wait for startup (about 30-60 seconds)
+sleep 60
+
+# Check if domain is running
+ps aux | grep java
+Verify domain controller status
+
+# Check domain controller logs
+tail -f /opt/jboss-eap-7.4/domain/log/host-controller.log
+Subtask 1.2: Configure Domain Controller Logging
+Access the domain configuration file
+
+# Navigate to domain configuration
+cd /opt/jboss-eap-7.4/domain/configuration
+
+# Create backup of domain configuration
+cp domain.xml domain.xml.backup
+Connect to JBoss CLI for domain management
+
+# Start JBoss CLI
+cd /opt/jboss-eap-7.4/bin
+./jboss-cli.sh --connect --controller=localhost:9990
+Configure logging subsystem for domain controller
+
+# In JBoss CLI, configure root logger level
+/subsystem=logging/root-logger=ROOT:write-attribute(name=level,value=INFO)
+
+# Add console handler for better visibility
+/subsystem=logging/console-handler=CONSOLE:add(level=INFO,formatter="%d{yyyy-MM-dd HH:mm:ss,SSS} %-5p [%c] (%t) %s%e%n")
+
+# Configure file handler for domain logs
+/subsystem=logging/periodic-rotating-file-handler=DOMAIN:add(suffix=.yyyy-MM-dd,file={path=domain.log,relative-to=jboss.domain.log.dir},formatter="%d{yyyy-MM-dd HH:mm:ss,SSS} %-5p [%c] (%t) %s%e%n")
+Configure specific loggers for monitoring
+
+# Add logger for domain management
+/subsystem=logging/logger=org.jboss.as.domain:add(level=DEBUG,handlers=[DOMAIN])
+
+# Add logger for host controller
+/subsystem=logging/logger=org.jboss.as.host.controller:add(level=INFO,handlers=[DOMAIN])
+
+# Add logger for server management
+/subsystem=logging/logger=org.jboss.as.server:add(level=INFO,handlers=[DOMAIN])
+Subtask 1.3: Configure Host Controller Monitoring
+Configure host controller specific logging
+
+# Still in JBoss CLI
+# Configure host controller metrics logging
+/subsystem=logging/logger=org.jboss.as.controller.management-operation:add(level=INFO,handlers=[DOMAIN])
+
+# Configure deployment logging
+/subsystem=logging/logger=org.jboss.as.server.deployment:add(level=INFO,handlers=[DOMAIN])
+Enable JMX monitoring
+
+# Configure JMX subsystem for monitoring
+/subsystem=jmx/remoting-connector=jmx:add()
+
+# Reload configuration
+reload --host=master
+Exit CLI and verify configuration
+
+# Exit JBoss CLI
+quit
+
+# Check if new log files are created
+ls -la /opt/jboss-eap-7.4/domain/log/
+Subtask 1.4: Configure Server Group Monitoring
+Reconnect to CLI and configure server groups
+
+./jboss-cli.sh --connect --controller=localhost:9990
+Configure monitoring for default server group
+
+# Configure main-server-group logging
+/server-group=main-server-group/system-property=jboss.server.log.threshold:add(value=INFO)
+
+# Configure other-server-group if it exists
+/server-group=other-server-group/system-property=jboss.server.log.threshold:add(value=INFO)
+Enable server health monitoring
+
+# Configure server monitoring intervals
+/host=master/server-config=server-one/system-property=jboss.management.http.port:add(value=9990)
+/host=master/server-config=server-two/system-property=jboss.management.http.port:add(value=10090)
+Task 2: Monitor Server and Domain Health via the Web Console
+Subtask 2.1: Access the JBoss EAP Web Console
+Verify web console accessibility
+
+# Check if management interface is running
+netstat -tlnp | grep 9990
+
+# Test local connectivity
+curl -I http://localhost:9990/console
+Create management user for web console access
+
+# Exit CLI if still connected
+quit
+
+# Create management user
+cd /opt/jboss-eap-7.4/bin
+./add-user.sh
+Follow the interactive prompts:
+
+Type: a (Management User)
+Username: admin
+Password: admin123
+Groups: Press Enter (default)
+Is this user going to be used for one AS process: yes
+Access web console through browser
+
+Open web browser in your lab environment
+Navigate to: http://localhost:9990/console
+Login with credentials: admin / admin123
+Subtask 2.2: Navigate Domain Health Monitoring
+Explore the Domain Overview
+
+Click on Domain in the left navigation
+Review the Topology view showing:
+Host controllers
+Server groups
+Individual servers
+Current status of each component
+Monitor Host Controller Health
+
+Click on Hosts in the domain section
+Select master host
+Review host information:
+JVM status
+System properties
+Server configurations
+Running servers
+Check Server Group Status
+
+Navigate to Server Groups
+Click on main-server-group
+Monitor:
+Group configuration
+Deployed applications
+Server instances in the group
+Group-wide settings
+Subtask 2.3: Monitor Individual Server Health
+Access server monitoring
+
+Go to Servers section
+Select server-one
+Review server details:
+Server status (Running/Stopped)
+JVM information
+Deployed applications
+System resources
+Monitor server metrics
+
+Click on Monitor tab for the selected server
+Review available metrics:
+JVM Heap usage
+Thread information
+Garbage collection statistics
+Connection pools
+Check server logs through console
+
+Navigate to Log Files section
+Select server.log
+Review recent log entries
+Filter logs by severity level
+Subtask 2.4: Configure Health Check Monitoring
+Set up server health checks
+
+# Return to CLI
+./jboss-cli.sh --connect --controller=localhost:9990
+
+# Configure health check for servers
+/server-group=main-server-group/deployment=health-check.war:add(content=[{url=file:///opt/jboss-eap-7.4/welcome-content/index.html}])
+Configure monitoring alerts
+
+# Set up JVM monitoring thresholds
+/host=master/server-config=server-one/jvm=default:write-attribute(name=heap-size,value=512m)
+/host=master/server-config=server-one/jvm=default:write-attribute(name=max-heap-size,value=1024m)
+Enable automatic server restart on failure
+
+# Configure auto-restart policy
+/host=master/server-config=server-one:write-attribute(name=auto-start,value=true)
+/host=master/server-config=server-two:write-attribute(name=auto-start,value=true)
+Subtask 2.5: Monitor Domain-Wide Health Metrics
+Access domain-wide monitoring
+
+In web console, navigate to Monitor section
+Select Domain view
+Review overall domain health:
+Total servers running
+Failed deployments
+Resource utilization across domain
+Monitor deployment status
+
+Go to Deployments section
+Check deployment status across server groups
+Verify application health across all servers
+Review system resource usage
+
+Navigate to System Resources
+Monitor:
+CPU usage across hosts
+Memory utilization
+Network connections
+File system usage
+Subtask 2.6: Set Up Log Monitoring and Analysis
+Configure centralized logging
+
+# In CLI, configure syslog handler
+/subsystem=logging/syslog-handler=SYSLOG:add(app-name=jboss-eap,facility=local-use-0,server-address=localhost,port=514)
+
+# Add syslog handler to root logger
+/subsystem=logging/root-logger=ROOT:add-handler(name=SYSLOG)
+Monitor log files through command line
+
+# Exit CLI
+quit
+
+# Monitor domain controller logs
+tail -f /opt/jboss-eap-7.4/domain/log/host-controller.log
+
+# In another terminal, monitor server logs
+tail -f /opt/jboss-eap-7.4/domain/servers/server-one/log/server.log
+Create log monitoring script
+
+# Create monitoring script
+cat > /opt/jboss-eap-7.4/bin/monitor-health.sh << 'EOF'
+#!/bin/bash
+
+echo "=== JBoss EAP Domain Health Monitor ==="
+echo "Timestamp: $(date)"
+echo
+
+# Check domain controller status
+echo "Domain Controller Status:"
+ps aux | grep "jboss-modules.jar.*domain" | grep -v grep
+echo
+
+# Check server processes
+echo "Server Processes:"
+ps aux | grep "jboss-modules.jar.*server" | grep -v grep
+echo
+
+# Check log for errors
+echo "Recent Errors in Host Controller Log:"
+tail -20 /opt/jboss-eap-7.4/domain/log/host-controller.log | grep -i error
+echo
+
+# Check memory usage
+echo "Memory Usage:"
+free -h
+echo
+
+# Check disk usage
+echo "Disk Usage:"
+df -h /opt/jboss-eap-7.4/
+EOF
+
+# Make script executable
+chmod +x /opt/jboss-eap-7.4/bin/monitor-health.sh
+
+# Run the monitoring script
+./monitor-health.sh
+Verification and Testing
+Test Domain Health Monitoring
+Simulate server failure
+
+# Connect to CLI
+./jboss-cli.sh --connect --controller=localhost:9990
+
+# Stop a server
+/host=master/server-config=server-one:stop
+
+# Check status in web console
+# Navigate to Servers section and verify server-one shows as stopped
+Monitor recovery
+
+# Restart the server
+/host=master/server-config=server-one:start
+
+# Monitor startup in logs
+tail -f /opt/jboss-eap-7.4/domain/servers/server-one/log/server.log
+Test monitoring alerts
+
+# Generate some load to test monitoring
+for i in {1..100}; do
+  curl -s http://localhost:8080/ > /dev/null
+  sleep 1
+done
+Troubleshooting Common Issues
+Issue 1: Web Console Not Accessible
+Problem: Cannot access web console at localhost:9990
+
+Solution:
+
+# Check if management interface is bound correctly
+netstat -tlnp | grep 9990
+
+# Verify firewall settings
+sudo firewall-cmd --list-ports
+sudo firewall-cmd --add-port=9990/tcp --permanent
+sudo firewall-cmd --reload
+
+# Check domain controller logs
+tail -50 /opt/jboss-eap-7.4/domain/log/host-controller.log
+Issue 2: Servers Not Starting
+Problem: Server instances fail to start
+
+Solution:
+
+# Check server configuration
+./jboss-cli.sh --connect --controller=localhost:9990
+/host=master/server-config=server-one:read-resource
+
+# Check for port conflicts
+netstat -tlnp | grep 8080
+netstat -tlnp | grep 8180
+
+# Review server logs
+tail -50 /opt/jboss-eap-7.4/domain/servers/server-one/log/server.log
+Issue 3: Logging Not Working
+Problem: Custom logging configuration not taking effect
+
+Solution:
+
+# Verify logging configuration
+./jboss-cli.sh --connect --controller=localhost:9990
+/subsystem=logging:read-resource(recursive=true)
+
+# Reload logging configuration
+/subsystem=logging:reload
+
+# Check log file permissions
+ls -la /opt/jboss-eap-7.4/domain/log/
+Conclusion
+In this lab, you have successfully accomplished the following key objectives:
+
+Configuration Achievements: • Set up comprehensive logging for JBoss EAP domain and host controllers • Configured monitoring capabilities for individual servers and server groups • Implemented centralized logging with appropriate log levels and handlers • Created custom monitoring scripts for automated health checks
+
+Monitoring Capabilities: • Mastered navigation of the JBoss EAP web console for health monitoring • Learned to interpret server metrics, JVM statistics, and resource utilization • Implemented proactive monitoring strategies for early problem detection • Configured automatic restart policies and health check mechanisms
+
+Practical Skills Developed: • Ability to troubleshoot domain health issues using built-in tools • Understanding of log analysis for identifying system problems • Knowledge of performance monitoring and resource management • Experience with enterprise-level application server monitoring
+
+Why This Matters: Monitoring managed domain health is crucial for maintaining enterprise application availability and performance. The skills you've developed enable you to:
+
+Proactively identify and resolve issues before they impact users
+Maintain optimal performance across distributed server environments
+Ensure compliance with service level agreements (SLAs)
+Implement best practices for enterprise application monitoring
+These monitoring capabilities are essential for production environments where system reliability and performance directly impact business operations. The knowledge gained in this lab provides a solid foundation for managing enterprise JBoss EAP deployments effectively.
