@@ -1,0 +1,417 @@
+Lab 14: Configuring Server Logging
+Objectives
+By the end of this lab, students will be able to:
+
+• Understand the importance of centralized logging in enterprise applications • Configure log handlers in JBoss EAP/WildFly domain configuration • Set up a logging subsystem for centralized log management • Verify logging functionality and troubleshoot common logging issues • Implement best practices for server logging in production environments
+
+Prerequisites
+Before starting this lab, students should have:
+
+• Basic understanding of Linux command line operations • Familiarity with XML configuration files • Knowledge of JBoss EAP/WildFly application server concepts • Understanding of log levels (DEBUG, INFO, WARN, ERROR, FATAL) • Basic text editor skills (vi/vim or nano)
+
+Lab Environment
+Ready-to-Use Cloud Machines: Al Nafi provides pre-configured Linux-based cloud machines with JBoss EAP/WildFly already installed. Simply click Start Lab to begin - no need to build your own virtual machine or install software.
+
+Your lab environment includes: • CentOS/RHEL 8 Linux system • JBoss EAP 7.4 or WildFly 26+ installed • Administrative access to the application server • Text editors (vi, nano) available
+
+Task 1: Edit domain/configuration/domain.xml to Define Log Handlers
+Subtask 1.1: Navigate to the Domain Configuration Directory
+First, let's locate and examine the domain configuration structure.
+
+# Navigate to the JBoss installation directory
+cd /opt/jboss-eap-7.4
+
+# List the domain structure
+ls -la domain/
+
+# Navigate to the configuration directory
+cd domain/configuration/
+
+# List configuration files
+ls -la *.xml
+Subtask 1.2: Backup the Original Configuration
+Always create a backup before making changes to critical configuration files.
+
+# Create a backup of the domain.xml file
+cp domain.xml domain.xml.backup.$(date +%Y%m%d_%H%M%S)
+
+# Verify the backup was created
+ls -la domain.xml*
+Subtask 1.3: Examine Current Logging Configuration
+Let's examine the existing logging configuration to understand the current setup.
+
+# View the current logging subsystem configuration
+grep -A 50 "<subsystem xmlns=\"urn:jboss:domain:logging:" domain.xml
+Subtask 1.4: Configure Custom Log Handlers
+Now we'll add custom log handlers to the domain configuration. Open the domain.xml file in your preferred editor.
+
+# Open domain.xml with vi editor
+vi domain.xml
+Locate the logging subsystem section and add the following log handlers. Find the section that looks like:
+
+<subsystem xmlns="urn:jboss:domain:logging:8.0">
+Add these custom handlers within the logging subsystem:
+
+<subsystem xmlns="urn:jboss:domain:logging:8.0">
+    <add-logging-api-dependencies value="false"/>
+    <use-deployment-logging-config value="true"/>
+    
+    <!-- Console Handler -->
+    <console-handler name="CONSOLE">
+        <level name="INFO"/>
+        <formatter>
+            <named-formatter name="COLOR-PATTERN"/>
+        </formatter>
+    </console-handler>
+    
+    <!-- File Handler for Application Logs -->
+    <file-handler name="APPLICATION-FILE">
+        <level name="DEBUG"/>
+        <file relative-to="jboss.server.log.dir" path="application.log"/>
+        <append value="true"/>
+        <formatter>
+            <named-formatter name="PATTERN"/>
+        </formatter>
+    </file-handler>
+    
+    <!-- File Handler for Error Logs -->
+    <file-handler name="ERROR-FILE">
+        <level name="ERROR"/>
+        <file relative-to="jboss.server.log.dir" path="error.log"/>
+        <append value="true"/>
+        <formatter>
+            <named-formatter name="PATTERN"/>
+        </formatter>
+    </file-handler>
+    
+    <!-- Rotating File Handler for Server Logs -->
+    <periodic-rotating-file-handler name="SERVER-FILE">
+        <level name="INFO"/>
+        <file relative-to="jboss.server.log.dir" path="server.log"/>
+        <suffix value=".yyyy-MM-dd"/>
+        <append value="true"/>
+        <formatter>
+            <named-formatter name="PATTERN"/>
+        </formatter>
+    </periodic-rotating-file-handler>
+    
+    <!-- Formatters -->
+    <formatter name="PATTERN">
+        <pattern-formatter pattern="%d{yyyy-MM-dd HH:mm:ss,SSS} %-5p [%c] (%t) %s%e%n"/>
+    </formatter>
+    
+    <formatter name="COLOR-PATTERN">
+        <pattern-formatter pattern="%K{level}%d{HH:mm:ss,SSS} %-5p [%c] (%t) %s%e%n"/>
+    </formatter>
+</subsystem>
+Subtask 1.5: Configure Logger Categories
+Add specific logger categories for different application components:
+
+<!-- Add these logger configurations within the logging subsystem -->
+<logger category="com.example.application" use-parent-handlers="false">
+    <level name="DEBUG"/>
+    <handlers>
+        <handler name="APPLICATION-FILE"/>
+        <handler name="CONSOLE"/>
+    </handlers>
+</logger>
+
+<logger category="org.jboss.security" use-parent-handlers="false">
+    <level name="INFO"/>
+    <handlers>
+        <handler name="SERVER-FILE"/>
+        <handler name="CONSOLE"/>
+    </handlers>
+</logger>
+
+<logger category="org.hibernate" use-parent-handlers="false">
+    <level name="WARN"/>
+    <handlers>
+        <handler name="APPLICATION-FILE"/>
+    </handlers>
+</logger>
+
+<!-- Root Logger Configuration -->
+<root-logger>
+    <level name="INFO"/>
+    <handlers>
+        <handler name="CONSOLE"/>
+        <handler name="SERVER-FILE"/>
+    </handlers>
+</root-logger>
+Save and exit the editor (in vi: press Esc, then type :wq and press Enter).
+
+Task 2: Configure a Logging Subsystem for Centralized Logs
+Subtask 2.1: Create Centralized Log Directory Structure
+Set up a centralized logging directory structure for better log management.
+
+# Create centralized log directories
+sudo mkdir -p /var/log/jboss-eap/centralized
+sudo mkdir -p /var/log/jboss-eap/centralized/applications
+sudo mkdir -p /var/log/jboss-eap/centralized/security
+sudo mkdir -p /var/log/jboss-eap/centralized/performance
+
+# Set appropriate permissions
+sudo chown -R jboss:jboss /var/log/jboss-eap/
+sudo chmod -R 755 /var/log/jboss-eap/
+Subtask 2.2: Configure Syslog Handler for Centralized Logging
+Add a syslog handler to send logs to a centralized logging system. Edit the domain.xml file again:
+
+vi domain/configuration/domain.xml
+Add the following syslog handler configuration within the logging subsystem:
+
+<!-- Syslog Handler for Centralized Logging -->
+<syslog-handler name="SYSLOG-HANDLER">
+    <level name="INFO"/>
+    <server-address value="localhost"/>
+    <hostname value="jboss-server"/>
+    <port value="514"/>
+    <app-name value="JBossEAP"/>
+    <formatter>
+        <syslog-format syslog-type="RFC5424"/>
+    </formatter>
+</syslog-handler>
+
+<!-- Custom File Handler for Centralized Application Logs -->
+<file-handler name="CENTRALIZED-APP-FILE">
+    <level name="DEBUG"/>
+    <file path="/var/log/jboss-eap/centralized/applications/app.log"/>
+    <append value="true"/>
+    <formatter>
+        <named-formatter name="PATTERN"/>
+    </formatter>
+</file-handler>
+
+<!-- Custom File Handler for Centralized Security Logs -->
+<file-handler name="CENTRALIZED-SECURITY-FILE">
+    <level name="INFO"/>
+    <file path="/var/log/jboss-eap/centralized/security/security.log"/>
+    <append value="true"/>
+    <formatter>
+        <named-formatter name="PATTERN"/>
+    </formatter>
+</file-handler>
+Subtask 2.3: Configure Async Handlers for Performance
+Add asynchronous handlers to improve logging performance:
+
+<!-- Async Handler for High-Volume Logs -->
+<async-handler name="ASYNC-FILE">
+    <level name="DEBUG"/>
+    <queue-length value="1024"/>
+    <overflow-action value="block"/>
+    <subhandlers>
+        <handler name="CENTRALIZED-APP-FILE"/>
+    </subhandlers>
+</async-handler>
+
+<!-- Async Handler for Security Logs -->
+<async-handler name="ASYNC-SECURITY">
+    <level name="INFO"/>
+    <queue-length value="512"/>
+    <overflow-action value="block"/>
+    <subhandlers>
+        <handler name="CENTRALIZED-SECURITY-FILE"/>
+    </subhandlers>
+</async-handler>
+Subtask 2.4: Update Logger Categories for Centralized Logging
+Modify the logger categories to use the new centralized handlers:
+
+<!-- Updated Logger Categories -->
+<logger category="com.example.application" use-parent-handlers="false">
+    <level name="DEBUG"/>
+    <handlers>
+        <handler name="ASYNC-FILE"/>
+        <handler name="CONSOLE"/>
+    </handlers>
+</logger>
+
+<logger category="org.jboss.security" use-parent-handlers="false">
+    <level name="INFO"/>
+    <handlers>
+        <handler name="ASYNC-SECURITY"/>
+        <handler name="CONSOLE"/>
+    </handlers>
+</logger>
+
+<logger category="org.picketbox" use-parent-handlers="false">
+    <level name="INFO"/>
+    <handlers>
+        <handler name="ASYNC-SECURITY"/>
+    </handlers>
+</logger>
+
+<!-- Root Logger with Centralized Logging -->
+<root-logger>
+    <level name="INFO"/>
+    <handlers>
+        <handler name="CONSOLE"/>
+        <handler name="SYSLOG-HANDLER"/>
+        <handler name="SERVER-FILE"/>
+    </handlers>
+</root-logger>
+Subtask 2.5: Configure Log Rotation and Retention
+Add configuration for log rotation and retention policies:
+
+<!-- Size Rotating File Handler -->
+<size-rotating-file-handler name="SIZE-ROTATING-FILE">
+    <level name="INFO"/>
+    <file relative-to="jboss.server.log.dir" path="server-rotating.log"/>
+    <rotate-size value="10m"/>
+    <max-backup-index value="5"/>
+    <append value="true"/>
+    <formatter>
+        <named-formatter name="PATTERN"/>
+    </formatter>
+</size-rotating-file-handler>
+
+<!-- Periodic Size Rotating File Handler -->
+<periodic-size-rotating-file-handler name="PERIODIC-SIZE-ROTATING-FILE">
+    <level name="DEBUG"/>
+    <file relative-to="jboss.server.log.dir" path="application-rotating.log"/>
+    <rotate-size value="50m"/>
+    <max-backup-index value="10"/>
+    <suffix value=".yyyy-MM-dd"/>
+    <append value="true"/>
+    <formatter>
+        <named-formatter name="PATTERN"/>
+    </formatter>
+</periodic-size-rotating-file-handler>
+Task 3: Verify Logging Functionality
+Subtask 3.1: Start the Domain Controller
+Start the JBoss EAP domain to apply the new logging configuration.
+
+# Navigate to the JBoss bin directory
+cd /opt/jboss-eap-7.4/bin/
+
+# Start the domain controller
+./domain.sh
+Wait for the server to start completely. You should see messages indicating successful startup.
+
+Subtask 3.2: Verify Log Handler Configuration
+Check if the log handlers are properly configured using the management CLI.
+
+# In a new terminal, connect to the management CLI
+./jboss-cli.sh --connect
+
+# List all configured log handlers
+/subsystem=logging:read-children-names(child-type=file-handler)
+
+# Check specific handler configuration
+/subsystem=logging/file-handler=APPLICATION-FILE:read-resource
+
+# List all logger categories
+/subsystem=logging:read-children-names(child-type=logger)
+
+# Exit CLI
+quit
+Subtask 3.3: Test Log File Creation
+Verify that log files are being created in the expected locations.
+
+# Check server log directory
+ls -la /opt/jboss-eap-7.4/domain/servers/*/log/
+
+# Check centralized log directories
+ls -la /var/log/jboss-eap/centralized/applications/
+ls -la /var/log/jboss-eap/centralized/security/
+
+# View recent log entries
+tail -f /opt/jboss-eap-7.4/domain/servers/*/log/server.log
+Subtask 3.4: Generate Test Log Messages
+Create test log messages to verify different log levels and handlers are working.
+
+# Connect to management CLI
+./jboss-cli.sh --connect
+
+# Generate test log messages at different levels
+/subsystem=logging/logger=com.example.application:write-attribute(name=level,value=DEBUG)
+
+# Add a test deployment to generate logs (optional)
+deploy /path/to/test-application.war
+
+# Exit CLI
+quit
+Subtask 3.5: Monitor Log Output
+Monitor the log files to ensure messages are being written correctly.
+
+# Monitor application logs
+tail -f /var/log/jboss-eap/centralized/applications/app.log
+
+# In another terminal, monitor server logs
+tail -f /opt/jboss-eap-7.4/domain/servers/*/log/server.log
+
+# Check log rotation is working
+ls -la /opt/jboss-eap-7.4/domain/servers/*/log/server.log*
+Subtask 3.6: Verify Syslog Integration
+Check if syslog messages are being sent to the system log.
+
+# Check system logs for JBoss messages
+sudo tail -f /var/log/messages | grep JBossEAP
+
+# Or check journalctl for systemd-based systems
+sudo journalctl -f | grep JBossEAP
+Subtask 3.7: Test Log Level Changes at Runtime
+Demonstrate dynamic log level changes without server restart.
+
+# Connect to CLI
+./jboss-cli.sh --connect
+
+# Change log level for a specific category
+/subsystem=logging/logger=org.jboss.security:write-attribute(name=level,value=DEBUG)
+
+# Verify the change
+/subsystem=logging/logger=org.jboss.security:read-attribute(name=level)
+
+# Change it back
+/subsystem=logging/logger=org.jboss.security:write-attribute(name=level,value=INFO)
+
+quit
+Troubleshooting Common Issues
+Issue 1: Log Files Not Created
+Problem: Log files are not being created in the specified directories.
+
+Solution:
+
+# Check directory permissions
+ls -la /var/log/jboss-eap/centralized/
+sudo chown -R jboss:jboss /var/log/jboss-eap/
+sudo chmod -R 755 /var/log/jboss-eap/
+
+# Verify the path in configuration
+grep -n "path=" domain/configuration/domain.xml
+Issue 2: Server Won't Start After Configuration Changes
+Problem: JBoss EAP fails to start after logging configuration changes.
+
+Solution:
+
+# Restore backup configuration
+cp domain/configuration/domain.xml.backup.* domain/configuration/domain.xml
+
+# Check for XML syntax errors
+xmllint --noout domain/configuration/domain.xml
+
+# Review server startup logs
+cat domain/servers/*/log/server.log | grep ERROR
+Issue 3: Excessive Log Output
+Problem: Too many log messages are being generated, affecting performance.
+
+Solution:
+
+# Adjust log levels via CLI
+./jboss-cli.sh --connect
+/subsystem=logging/root-logger=ROOT:write-attribute(name=level,value=WARN)
+/subsystem=logging/logger=org.hibernate:write-attribute(name=level,value=ERROR)
+Conclusion
+In this lab, you have successfully:
+
+• Configured custom log handlers in the JBoss EAP domain configuration, including file handlers, console handlers, and rotating file handlers • Implemented centralized logging by setting up syslog handlers and organizing logs into structured directories • Verified logging functionality through testing and monitoring log output across different categories and levels • Applied best practices for enterprise logging including log rotation, retention policies, and performance optimization with async handlers
+
+Why This Matters: Proper logging configuration is crucial for:
+
+Troubleshooting: Quickly identifying and resolving application issues
+Security Monitoring: Tracking security events and potential threats
+Performance Analysis: Understanding application behavior and bottlenecks
+Compliance: Meeting regulatory requirements for audit trails
+Operational Excellence: Maintaining visibility into production systems
+The centralized logging approach you've implemented provides a scalable foundation for enterprise applications, enabling efficient log management, analysis, and long-term retention. These skills are essential for Red Hat JBoss Application Administration and real-world enterprise environments.
+
+Next Steps: Consider exploring log aggregation tools like ELK Stack (Elasticsearch, Logstash, Kibana) or Splunk to further enhance your logging infrastructure and gain advanced analytics capabilities.
